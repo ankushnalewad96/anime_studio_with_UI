@@ -10,11 +10,21 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-# CPU build of PyTorch keeps the image small (Kokoro TTS runs fine on CPU)
-RUN pip install torch --index-url https://download.pytorch.org/whl/cpu
-COPY backend/requirements.txt backend/requirements-ai.txt ./
-RUN pip install -r requirements.txt -r requirements-ai.txt \
-    && python -m spacy download en_core_web_sm || true
+ENV PIP_DEFAULT_TIMEOUT=180
+# 1) Core app packages (API, database, queue). The build stops here if anything fails.
+COPY backend/requirements.txt backend/requirements-ai.txt backend/constraints.txt ./
+RUN pip install --retries 10 -r requirements.txt -c constraints.txt \
+    && python -c "import sqlalchemy, fastapi, rq, psycopg; print('core packages OK')"
+
+# 2) CPU build of PyTorch (keeps the image small; Kokoro voices run fine on the CPU)
+RUN pip install --retries 10 torch --index-url https://download.pytorch.org/whl/cpu
+
+# 3) Voice (Kokoro) and subtitle timing (faster-whisper)
+RUN pip install --retries 10 -r requirements-ai.txt -c constraints.txt \
+    && python -c "import kokoro, faster_whisper; print('AI packages OK')"
+
+# 4) Small English language model used by Kokoro (optional: Kokoro downloads it itself if this fails)
+RUN python -m spacy download en_core_web_sm || echo "spacy model will be downloaded on first use"
 
 # Big bold subtitle font (SIL Open Font License)
 RUN mkdir -p /app/fonts && curl -fsSL -o /app/fonts/Poppins-ExtraBold.ttf \
