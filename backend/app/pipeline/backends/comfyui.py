@@ -31,9 +31,9 @@ def _headers() -> dict[str, str]:
     return {}
 
 
-def pick_server() -> str:
-    """Pick the ComfyUI server with the shortest queue (falls back to round robin)."""
-    urls = get_settings().comfyui_url_list
+def pick_server(urls: list[str] | None = None) -> str:
+    """Pick the ComfyUI server with the shortest queue."""
+    urls = urls or get_settings().comfyui_url_list
     if not urls:
         raise ComfyError("No ComfyUI server set. Put its address in COMFYUI_URLS.")
     best, best_len = None, None

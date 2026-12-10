@@ -187,7 +187,9 @@ def _produce(db, job, progress, tick):
             img_jobs[s.number] = j.id
             created.append(j.id)
     clip_jobs = []
-    if job.params.get("animate", True):
+    from .pipeline.generate import clip_mode
+
+    if job.params.get("animate", True) and clip_mode(db) == "ai":
         for s in shots:
             if s.animate and not s.video_asset_id:
                 dep = img_jobs.get(s.reuse_of or s.number)

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, Asset, Character, Episode, Job, Line, Project, Shot, Short, Speaker, SystemInfo } from "./api";
+import { api, AppConfig, Asset, Character, Episode, Job, Line, Project, Shot, Short, Speaker, SystemInfo } from "./api";
 
 // ---------------------------------------------------------------------------
 // Tiny hash router: #/  #/project/1  #/episode/2  #/settings
@@ -306,6 +306,9 @@ function EpisodePage({ id, go, notify, jobs }: { id: number; go: (s: string) => 
   const [to, setTo] = useState(8);
   const [animate, setAnimate] = useState(true);
   const [scene, setScene] = useState<number | "all">("all");
+  const [cfg, setCfg] = useState<AppConfig | null>(null);
+  useEffect(() => { api.get<AppConfig>("/config").then(setCfg).catch(() => {}); }, []);
+  const zoomClips = cfg?.clip_mode === "zoom";
 
   const load = useCallback(() => api.get<Episode>(`/episodes/${id}`).then(setEp).catch(notify), [id, notify]);
   useEffect(() => { load(); }, [load]);
@@ -338,7 +341,7 @@ function EpisodePage({ id, go, notify, jobs }: { id: number; go: (s: string) => 
           <a className="muted" href={`#/project/${ep.project_id}`}>← {project?.name ?? "Series"}</a>
           <h1>Episode {ep.number}: {ep.title}</h1>
           <p className="muted">
-            Pictures {done}/{ep.shots.length} · Clips {clips}/{ep.shots.filter((s) => s.animate).length} ·
+            Pictures {done}/{ep.shots.length} · {zoomClips ? "Motion shots use the zoom/pan effect" : `Clips ${clips}/${ep.shots.filter((s) => s.animate).length}`} ·
             Voice lines {voiced}/{ep.lines.filter((l) => l.kind === "voice").length}
           </p>
         </div>
@@ -353,7 +356,8 @@ function EpisodePage({ id, go, notify, jobs }: { id: number; go: (s: string) => 
         <input type="number" min={1} value={from} onChange={(e) => setFrom(+e.target.value)} />
         <span>to</span>
         <input type="number" min={1} value={to} onChange={(e) => setTo(+e.target.value)} />
-        <label className="check"><input type="checkbox" checked={animate} onChange={(e) => setAnimate(e.target.checked)} /> animate motion shots</label>
+        {zoomClips ? <span className="muted">motion shots: zoom/pan effect</span> :
+          <label className="check"><input type="checkbox" checked={animate} onChange={(e) => setAnimate(e.target.checked)} /> AI clips for motion shots</label>}
         <button className="primary" onClick={() => act(`/episodes/${ep.id}/produce`, { ...range, animate })}>▶ Make everything</button>
         <span className="muted">or step by step:</span>
         <button onClick={() => act(`/episodes/${ep.id}/voices`, range)}>Voices</button>
@@ -376,7 +380,8 @@ function EpisodePage({ id, go, notify, jobs }: { id: number; go: (s: string) => 
           <div className="shots">
             {visible.map((s) => (
               <ShotCard key={s.id} shot={s} lines={linesBy.get(s.number) || []} job={jobFor.get(s.id)}
-                        characters={project?.characters || []} reload={load} notify={notify} refreshJobs={jobs.refresh} />
+                        characters={project?.characters || []} reload={load} notify={notify} refreshJobs={jobs.refresh}
+                        zoomClips={zoomClips} />
             ))}
           </div>
         </>
@@ -387,9 +392,9 @@ function EpisodePage({ id, go, notify, jobs }: { id: number; go: (s: string) => 
   );
 }
 
-function ShotCard({ shot, lines, job, characters, reload, notify, refreshJobs }: {
+function ShotCard({ shot, lines, job, characters, reload, notify, refreshJobs, zoomClips }: {
   shot: Shot; lines: Line[]; job?: Job; characters: Character[];
-  reload: () => void; notify: (e: unknown) => void; refreshJobs: () => void;
+  reload: () => void; notify: (e: unknown) => void; refreshJobs: () => void; zoomClips: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState(shot);
@@ -442,7 +447,7 @@ function ShotCard({ shot, lines, job, characters, reload, notify, refreshJobs }:
         )}
         <div className="row gap wrap">
           {!shot.reuse_of && <button disabled={!!busy} onClick={() => run(`/shots/${shot.id}/images`)}>🖼 {shot.selected_images.length ? "New pictures" : "Make pictures"}</button>}
-          {shot.animate && <button disabled={!!busy} onClick={() => run(`/shots/${shot.id}/clip`)}>🎞 {shot.video_url ? "Re-animate" : "Animate"}</button>}
+          {shot.animate && !zoomClips && <button disabled={!!busy} onClick={() => run(`/shots/${shot.id}/clip`)}>🎞 {shot.video_url ? "Re-animate" : "Animate"}</button>}
           <button className="ghost" onClick={() => fileRef.current?.click()}>Upload</button>
           <button className="ghost" onClick={() => setOpen(!open)}>{open ? "Close" : "Edit"}</button>
           <input ref={fileRef} type="file" accept="image/*,video/mp4" hidden onChange={(e) => e.target.files?.[0] &&
@@ -549,36 +554,62 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
   const [info, setInfo] = useState<SystemInfo | null>(null);
   const [backend, setBackend] = useState("mock");
   const [urls, setUrls] = useState("");
+  const [videoUrls, setVideoUrls] = useState("");
+  const [clipMode, setClipMode] = useState<"ai" | "zoom">("ai");
+  const [lowVram, setLowVram] = useState(false);
   const [checking, setChecking] = useState(false);
   const load = useCallback(async () => {
     setChecking(true);
     try {
       const i = await api.get<SystemInfo>("/system");
-      setInfo(i); setBackend(i.gen_backend); setUrls(i.comfyui_urls);
+      setInfo(i); setBackend(i.gen_backend); setUrls(i.comfyui_urls); setVideoUrls(i.comfyui_video_urls);
+      setClipMode(i.clip_mode); setLowVram(i.low_vram);
     } catch (e) { notify(e); } finally { setChecking(false); }
   }, [notify]);
   useEffect(() => { load(); }, [load]);
-  const save = () => api.put("/system/settings", { gen_backend: backend, comfyui_urls: urls }).then(load).catch(notify);
+  const save = () => api.put("/system/settings", {
+    gen_backend: backend, comfyui_urls: urls, comfyui_video_urls: videoUrls, clip_mode: clipMode, low_vram: lowVram,
+  }).then(load).catch(notify);
+  const preset6gb = () => { setBackend("comfyui"); setLowVram(true); setClipMode("zoom"); setVideoUrls(""); };
   return (
     <div className="page">
       <h1>Settings</h1>
       <div className="card stack">
-        <label>Where pictures and clips are made</label>
+        <div className="row between wrap">
+          <b>Pictures</b>
+          <button onClick={preset6gb}>Use the 6 GB GPU preset</button>
+        </div>
         <label className="check"><input type="radio" checked={backend === "comfyui"} onChange={() => setBackend("comfyui")} /> GPU with ComfyUI (real AI pictures)</label>
         <label className="check"><input type="radio" checked={backend === "mock"} onChange={() => setBackend("mock")} /> Test mode (placeholder pictures, no GPU needed)</label>
         <label>ComfyUI address (several? separate with commas)</label>
-        <input value={urls} onChange={(e) => setUrls(e.target.value)} placeholder="http://host.docker.internal:8188" />
-        <div className="row gap"><button className="primary" onClick={save}>Save and check</button>
-          <button onClick={load} disabled={checking}>{checking ? "Checking…" : "Check again"}</button></div>
+        <input value={urls} onChange={(e) => setUrls(e.target.value)} placeholder="http://host.docker.internal:8000" />
+        <label className="check"><input type="checkbox" checked={lowVram} onChange={(e) => setLowVram(e.target.checked)} />
+          Small GPU (6 to 8 GB): keep the text encoder in normal RAM, pictures at most 1280 × 720</label>
       </div>
+      <div className="card stack">
+        <b>Motion shots</b>
+        <label className="check"><input type="radio" checked={clipMode === "zoom"} onChange={() => setClipMode("zoom")} />
+          Zoom/pan effect (no GPU, like CapCut keyframes, follows the motion prompt: push-in, pan, pull back…)</label>
+        <label className="check"><input type="radio" checked={clipMode === "ai"} onChange={() => setClipMode("ai")} />
+          AI clips with Wan 2.2 (needs about 12 GB+ VRAM, or a rented GPU)</label>
+        {clipMode === "ai" && (<>
+          <label>GPU address for clips only (optional, e.g. a rented GPU). Empty = same as pictures.</label>
+          <input value={videoUrls} onChange={(e) => setVideoUrls(e.target.value)} placeholder="https://abc123-8188.proxy.runpod.net" />
+        </>)}
+      </div>
+      <div className="row gap"><button className="primary" onClick={save}>Save and check</button>
+        <button onClick={load} disabled={checking}>{checking ? "Checking…" : "Check again"}</button></div>
       {info && (
         <div className="card stack">
           <h3>Status</h3>
-          <div>Picture model: <b>{info.image_workflow}</b> · Clip model: <b>{info.video_workflow}</b> · Voices: <b>{info.tts_backend}</b></div>
+          <div>Picture size: <b>{info.image_size}</b> · Pictures: <b>{info.image_workflow}</b>
+            {info.clip_mode === "ai" ? <> · Clips: <b>{info.video_workflow}</b></> : <> · Clips: <b>zoom/pan effect</b></>}
+            {" "}· Voices: <b>{info.tts_backend}</b> (runs on the CPU)</div>
           {info.gen_backend === "mock" && <div className="muted">Test mode is on: pictures are placeholders.</div>}
           {info.servers.map((s) => (
             <div key={s.url} className={`server ${s.online ? "ok" : "bad"}`}>
-              <b>{s.url}</b>: {s.online ? `online · ${s.gpu} · ${s.vram_gb} GB VRAM` : `offline (${s.error ?? "no answer"})`}
+              <b>{s.url}</b> <span className="muted">({s.used_for.join(" + ")})</span>:{" "}
+              {s.online ? `online · ${s.gpu} · ${s.vram_gb} GB VRAM` : `offline (${s.error ?? "no answer"})`}
               {s.missing_models.length > 0 && (
                 <div>⚠ Missing model files. Run <code>download_models.py</code> on that machine:
                   <ul>{s.missing_models.map((m) => <li key={m.file}>{m.folder}/{m.file} ({m.size})</li>)}</ul>

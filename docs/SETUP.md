@@ -60,10 +60,45 @@ All options use **ComfyUI**, a free program that runs the picture and video mode
 Anime Studio sends it jobs over the network.
 
 **What GPU do I need?** An NVIDIA card. To check yours: press `Ctrl + Shift + Esc`, click **Performance**, then **GPU**.
+- 6 GB of VRAM: pictures work; motion shots use the zoom/pan effect. Follow **Your PC: 6 GB NVIDIA GPU** below.
 - 8 GB of VRAM: pictures work well. Clips work but are slow; use the low settings at the end of this guide.
 - 12 to 16 GB: pictures and clips both work.
 - 24 GB or more: fast.
 - No NVIDIA card (AMD, Intel, or a laptop without a GPU): use **Option C** (rented GPU).
+
+### Your PC: 6 GB NVIDIA GPU
+
+With 6 GB of VRAM, this is what runs where:
+
+| Part | Where it runs | Notes |
+|---|---|---|
+| Pictures (FLUX.2 klein 4B) | ✅ Your GPU | Use the **6 GB GPU preset**. Speed is not measured yet; it will be slower than on a big GPU. You need **16 GB or more of normal RAM** (the text encoder runs there). |
+| Voices (Kokoro) | ✅ Your CPU | No GPU needed |
+| Subtitles (Whisper) | ✅ Your CPU | No GPU needed |
+| Editing, Shorts | ✅ Your CPU | No GPU needed |
+| Motion shots | ✅ Zoom/pan effect on your CPU | Like CapCut keyframes. The app reads each motion prompt ("slow push-in", "pans left", "pulls back") and moves the camera that way. |
+| Real AI clips (Wan 2.2) | ❌ Not on 6 GB | Too big. Use a rented GPU just for clips (see below), only if you want them. |
+
+**Steps:**
+
+1. Do **Option A** below (ComfyUI Desktop). In step 3, download only the picture models (about 12 GB):
+
+   ```
+   python comfyui\download_models.py --comfy-dir "C:\Users\You\Documents\ComfyUI" --only image
+   ```
+
+2. In Anime Studio open **Settings** and click **Use the 6 GB GPU preset**. This turns on real pictures,
+   **Small GPU** and the **zoom/pan effect** for motion shots.
+3. Enter your ComfyUI address (for example `http://host.docker.internal:8000`) and click **Save and check**.
+4. Go to Episode 1 and click **▶ Make everything** for shots 1 to 8.
+
+**If ComfyUI runs out of memory:** close games, browsers with many tabs and other GPU programs. If it still
+fails, add `--lowvram` to ComfyUI's start options (Desktop: **Settings** → **Server-Config**), or lower the size in
+`.env` (`IMAGE_WIDTH=1024`, `IMAGE_HEIGHT=576`).
+
+**Want real AI clips later?** Keep pictures on your PC and rent a GPU only for clips: set up **Option C**
+(download only the clip models with `--only video`), then in **Settings** choose **AI clips** and paste the rented
+GPU's address in **GPU address for clips only**. Turn the rented GPU off when the clips are done.
 
 ### Option A: ComfyUI Desktop on your own PC (easiest if you have an NVIDIA card)
 
@@ -157,6 +192,9 @@ Anyone who knows that address can use your ComfyUI, so don't share it, and stop 
 | `IMAGE_WIDTH`, `IMAGE_HEIGHT` | Picture size (default 1536 × 864) |
 | `VIDEO_WIDTH`, `VIDEO_HEIGHT`, `VIDEO_FRAMES` | Clip size and length. **Low VRAM:** `832`, `480`, `81` |
 | `VIDEO_STEPS` | Fewer steps = faster clips, lower quality (default 20) |
+| `LOW_VRAM` | `true` for 6 to 8 GB GPUs (same as the Small GPU box in Settings) |
+| `CLIP_MODE` | `zoom` = zoom/pan effect, no GPU; `ai` = Wan 2.2 clips |
+| `COMFYUI_VIDEO_URLS` | A separate GPU just for clips |
 
 After changing `.env`, run `docker compose up -d` again.
 

@@ -74,19 +74,21 @@ def generate_image(db: Session, project: Project, prompt: str, ref_paths: list[P
     backend = runtime_value(db, "gen_backend")
     rel, out = storage.new_path(folder, ".png")
     if backend == "mock":
-        mock.mock_image(prompt, ref_paths, s.image_width, s.image_height, out, label=label, seed=seed)
+        mock.mock_image(prompt, ref_paths, *image_size(db), out, label=label, seed=seed)
         return rel
-    client = ComfyClient(_server(db))
+    width, height = image_size(db)
+    client = ComfyClient(_server(db, "image"))
     names = [client.upload_image(p) for p in ref_paths]
     wf = s.image_workflow
     if wf.startswith("custom:"):
-        vals = {"{{PROMPT}}": prompt, "{{SEED}}": seed, "{{WIDTH}}": s.image_width, "{{HEIGHT}}": s.image_height,
+        vals = {"{{PROMPT}}": prompt, "{{SEED}}": seed, "{{WIDTH}}": width, "{{HEIGHT}}": height,
                 "{{STEPS}}": s.image_steps, "{{NEGATIVE}}": ""}
         for i in range(3):
             vals[f"{{{{IMAGE_{i + 1}}}}}"] = names[i] if i < len(names) else (names[0] if names else "")
         graph, out_node = fill_custom(load_custom(wf.split(":", 1)[1]), vals)
     else:
-        graph, out_node = flux2_klein_graph(prompt, names, s.image_width, s.image_height, s.image_steps, seed)
+        graph, out_node = flux2_klein_graph(prompt, names, width, height, s.image_steps, seed,
+                                            low_vram=is_low_vram(db))
     files = client.run(graph, out_node, on_tick=on_tick)
     out.write_bytes(files[0][1])
     return rel
@@ -101,7 +103,7 @@ def generate_clip(db: Session, project: Project, prompt: str, image: Path, folde
     if backend == "mock":
         mock.mock_clip(image, out, s.video_frames / s.video_fps, s.video_fps, s.video_width, s.video_height)
         return rel
-    client = ComfyClient(_server(db))
+    client = ComfyClient(_server(db, "video"))
     name = client.upload_image(image)
     wf = s.video_workflow
     if wf.startswith("custom:"):
@@ -124,11 +126,41 @@ def generate_clip(db: Session, project: Project, prompt: str, image: Path, folde
     return rel
 
 
-def _server(db: Session) -> str | None:
-    urls = runtime_value(db, "comfyui_urls")
-    if urls and "," not in urls:
-        return urls.strip().rstrip("/")
-    return None  # several servers: pick the least busy
+def _truthy(v) -> bool:
+    return v is True or str(v).strip().lower() in ("1", "true", "yes", "on")
+
+
+def is_low_vram(db: Session) -> bool:
+    return _truthy(runtime_value(db, "low_vram"))
+
+
+def clip_mode(db: Session) -> str:
+    return str(runtime_value(db, "clip_mode") or "ai").strip().lower()
+
+
+def image_size(db: Session) -> tuple[int, int]:
+    s = get_settings()
+    w, h = s.image_width, s.image_height
+    if is_low_vram(db) and w * h > 1280 * 720:
+        scale = (1280 * 720 / (w * h)) ** 0.5
+        w, h = int(w * scale) // 16 * 16, int(h * scale) // 16 * 16
+    return w, h
+
+
+def server_urls(db: Session, kind: str) -> list[str]:
+    raw = ""
+    if kind == "video":
+        raw = str(runtime_value(db, "comfyui_video_urls") or "")
+    if not raw.strip():
+        raw = str(runtime_value(db, "comfyui_urls") or "")
+    return [u.strip().rstrip("/") for u in raw.split(",") if u.strip()]
+
+
+def _server(db: Session, kind: str) -> str:
+    from .backends.comfyui import pick_server
+
+    urls = server_urls(db, kind)
+    return urls[0] if len(urls) == 1 else pick_server(urls)
 
 
 # ---------------------------------------------------------------------------
@@ -167,6 +199,11 @@ def shot_images(db: Session, shot: Shot, count: int = 2, seed: int | None = None
 
 
 def shot_clip(db: Session, shot: Shot, seed: int | None = None, on_tick=None) -> int:
+    if clip_mode(db) == "zoom":
+        raise UserFacingError(
+            "Clips are set to the zoom/pan effect (no GPU), which is added when the video is edited. "
+            "To make AI clips, choose 'AI clips' on the Settings page."
+        )
     ep = shot.episode
     project = ep.project
     src_shot = shot

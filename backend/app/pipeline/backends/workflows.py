@@ -71,19 +71,27 @@ def _snap(v: int, step: int) -> int:
 
 
 def flux2_klein_graph(prompt: str, ref_images: list[str], width: int, height: int,
-                      steps: int = 4, seed: int = 0, prefix: str = "anime_studio/img") -> tuple[dict, str]:
+                      steps: int = 4, seed: int = 0, prefix: str = "anime_studio/img",
+                      low_vram: bool = False) -> tuple[dict, str]:
     """FLUX.2 [klein] 4B distilled. Each reference picture is VAE-encoded and
-    chained with ReferenceLatent, as in the official ComfyUI template."""
+    chained with ReferenceLatent, as in the official ComfyUI template.
+
+    low_vram: the 7.5 GB text encoder runs from normal RAM on the CPU (needs
+    about 16 GB of system RAM), so only the 3.8 GB picture model sits on the GPU,
+    and reference pictures are made smaller."""
     width, height = _snap(width, 16), _snap(height, 16)
     g: dict = {
         "unet": {"class_type": "UNETLoader", "inputs": {"unet_name": "flux-2-klein-4b-fp8.safetensors", "weight_dtype": "default"}},
-        "clip": {"class_type": "CLIPLoader", "inputs": {"clip_name": "qwen_3_4b.safetensors", "type": "flux2", "device": "default"}},
+        "clip": {"class_type": "CLIPLoader", "inputs": {"clip_name": "qwen_3_4b.safetensors", "type": "flux2",
+                                                    "device": "cpu" if low_vram else "default"}},
         "vae": {"class_type": "VAELoader", "inputs": {"vae_name": "flux2-vae.safetensors"}},
         "pos": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["clip", 0]}},
         "neg": {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["pos", 0]}},
     }
     pos, neg = ["pos", 0], ["neg", 0]
     mp = 1.0 if len(ref_images) <= 1 else 0.6
+    if low_vram:
+        mp = 0.5 if len(ref_images) <= 1 else 0.35
     for i, name in enumerate(ref_images[:3]):
         g[f"load{i}"] = {"class_type": "LoadImage", "inputs": {"image": name}}
         g[f"scale{i}"] = {"class_type": "ImageScaleToTotalPixels",

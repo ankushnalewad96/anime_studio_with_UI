@@ -52,10 +52,17 @@ def system(db: Session = Depends(get_db)):
     from .pipeline.backends.comfyui import ComfyClient
     from .pipeline.backends.workflows import WORKFLOW_FILES
 
+    from .pipeline.generate import clip_mode, image_size, is_low_vram, server_urls
+
     s = get_settings()
+    w, h = image_size(db)
     out = {
         "gen_backend": runtime_value(db, "gen_backend"),
         "comfyui_urls": runtime_value(db, "comfyui_urls"),
+        "comfyui_video_urls": runtime_value(db, "comfyui_video_urls") or "",
+        "clip_mode": clip_mode(db),
+        "low_vram": is_low_vram(db),
+        "image_size": f"{w}x{h}",
         "image_workflow": s.image_workflow,
         "video_workflow": s.video_workflow,
         "tts_backend": s.tts_backend,
@@ -64,15 +71,22 @@ def system(db: Session = Depends(get_db)):
     }
     if out["gen_backend"] != "comfyui":
         return out
-    for url in [u.strip() for u in str(out["comfyui_urls"]).split(",") if u.strip()]:
-        info: dict = {"url": url, "online": False, "missing_models": []}
+    roles: dict[str, list[str]] = {}
+    for u in server_urls(db, "image"):
+        roles.setdefault(u, []).append("pictures")
+    if out["clip_mode"] == "ai":
+        for u in server_urls(db, "video"):
+            roles.setdefault(u, []).append("clips")
+    wf_for = {"pictures": s.image_workflow, "clips": s.video_workflow}
+    for url, used_for in roles.items():
+        info: dict = {"url": url, "online": False, "missing_models": [], "used_for": used_for}
         try:
             c = ComfyClient(url)
             stats = c.system_stats()
             dev = (stats.get("devices") or [{}])[0]
             info.update(online=True, gpu=dev.get("name"), vram_gb=round((dev.get("vram_total") or 0) / 2**30, 1),
                         comfyui_version=stats.get("system", {}).get("comfyui_version"))
-            for wf in (s.image_workflow, s.video_workflow):
+            for wf in (wf_for[r] for r in used_for):
                 for m in WORKFLOW_FILES.get(wf, []):
                     if m.filename not in c.model_files(m.node, m.field):
                         info["missing_models"].append({"file": m.filename, "folder": m.folder, "size": m.size})
@@ -82,19 +96,35 @@ def system(db: Session = Depends(get_db)):
     return out
 
 
+@router.get("/config")
+def config(db: Session = Depends(get_db)):
+    """Current settings without contacting any GPU server (fast)."""
+    from .pipeline.generate import clip_mode, image_size, is_low_vram
+
+    w, h = image_size(db)
+    return {"gen_backend": runtime_value(db, "gen_backend"), "clip_mode": clip_mode(db),
+            "low_vram": is_low_vram(db), "image_size": f"{w}x{h}"}
+
+
 class SettingsIn(BaseModel):
     gen_backend: str | None = None
     comfyui_urls: str | None = None
+    comfyui_video_urls: str | None = None
+    clip_mode: str | None = None
+    low_vram: bool | None = None
 
 
 @router.put("/system/settings")
 def update_settings(body: SettingsIn, db: Session = Depends(get_db)):
     for k in EDITABLE:
         v = getattr(body, k)
-        if v is not None:
+        if v is not None or (k == "comfyui_video_urls" and "comfyui_video_urls" in body.model_fields_set):
+            v = "" if v is None else v
             if k == "gen_backend" and v not in ("comfyui", "mock"):
                 raise HTTPException(400, "gen_backend must be comfyui or mock")
-            set_runtime_value(db, k, v.strip())
+            if k == "clip_mode" and v not in ("ai", "zoom"):
+                raise HTTPException(400, "clip_mode must be ai or zoom")
+            set_runtime_value(db, k, v.strip() if isinstance(v, str) else v)
     return {k: runtime_value(db, k) for k in EDITABLE}
 
 

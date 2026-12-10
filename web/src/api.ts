@@ -32,10 +32,12 @@ export type Job = {
   progress: number; message: string; error: string; params: any; result: any;
   episode_id: number | null; shot_id: number | null; created_at: string;
 };
+export type AppConfig = { gen_backend: string; clip_mode: "ai" | "zoom"; low_vram: boolean; image_size: string };
 export type SystemInfo = {
-  gen_backend: string; comfyui_urls: string; image_workflow: string; video_workflow: string;
+  gen_backend: string; comfyui_urls: string; comfyui_video_urls: string; clip_mode: "ai" | "zoom";
+  low_vram: boolean; image_size: string; image_workflow: string; video_workflow: string;
   tts_backend: string; queue_mode: string;
-  servers: { url: string; online: boolean; gpu?: string; vram_gb?: number; error?: string;
+  servers: { url: string; online: boolean; gpu?: string; vram_gb?: number; error?: string; used_for: string[];
              missing_models: { file: string; folder: string; size: string }[] }[];
 };
 

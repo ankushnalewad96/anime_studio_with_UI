@@ -24,7 +24,17 @@ class Settings(BaseSettings):
     comfyui_urls: str = "http://localhost:8188"
     # Optional extra header for ComfyUI servers behind a login, "Name: value".
     comfyui_auth_header: str = ""
+    # Optional separate ComfyUI server(s) just for clips (e.g. a rented GPU),
+    # while pictures are made on your own PC. Empty = use COMFYUI_URLS.
+    comfyui_video_urls: str = ""
     comfyui_timeout_s: int = 3600
+
+    # Small GPU (6-8 GB): keeps the picture model's text encoder in normal RAM,
+    # uses smaller reference pictures and caps the picture size at 1280x720.
+    low_vram: bool = False
+    # How motion shots move: "ai" = Wan 2.2 clips on a GPU,
+    # "zoom" = camera zoom/pan effect made with FFmpeg (no GPU, like CapCut keyframes).
+    clip_mode: str = "ai"
 
     # Image model (FLUX.2 [klein] 4B, Apache 2.0)
     image_workflow: str = "flux2_klein_4b"

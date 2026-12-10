@@ -119,12 +119,46 @@ def _visuals(db, shot: Shot, all_shots: dict[int, Shot]) -> tuple[list[Path], Pa
     return images, clip
 
 
-def _still_segment(img: Path, dur: float, out: Path, W: int, H: int, fps: int, zoom_in: bool, extra: str) -> None:
+def camera_move(motion_prompt: str) -> str:
+    """Pick a CapCut-style camera move from a motion prompt (used when clips are
+    made with the zoom/pan effect instead of an AI video model)."""
+    m = (motion_prompt or "").lower()
+    rules = [
+        (("pull back", "pulls back", "zoom out", "zooms out", "tracks backward", "dolly out", "pulls away"), "zoom_out"),
+        (("push-in", "push in", "pushes in", "zoom in", "zooms in", "dolly in", "moves closer", "closer"), "push_in"),
+        (("pan left", "pans left", "slides left", "moves left"), "pan_left"),
+        (("pan right", "pans right", "slides right", "moves right", "tracks"), "pan_right"),
+        (("tilt up", "tilts up", "looks up", "rises"), "tilt_up"),
+        (("tilt down", "tilts down", "looks down", "falls", "drops"), "tilt_down"),
+    ]
+    for words, move in rules:
+        if any(w in m for w in words):
+            return move
+    return "push_in"
+
+
+def _still_segment(img: Path, dur: float, out: Path, W: int, H: int, fps: int, zoom_in: bool, extra: str,
+                   move: str | None = None) -> None:
     frames = max(1, int(round(dur * fps)))
-    z = "min(1+0.10*on/{f},1.10)" if zoom_in else "max(1.10-0.10*on/{f},1.0)"
-    z = z.format(f=frames)
+    f = frames
+    cx, cy = "iw/2-(iw/zoom/2)", "ih/2-(ih/zoom/2)"
+    if move is None:  # gentle zoom for normal stills
+        z = f"min(1+0.10*on/{f},1.10)" if zoom_in else f"max(1.10-0.10*on/{f},1.0)"
+        x, y = cx, cy
+    elif move == "push_in":
+        z, x, y = f"min(1+0.22*on/{f},1.22)", cx, cy
+    elif move == "zoom_out":
+        z, x, y = f"max(1.22-0.22*on/{f},1.0)", cx, cy
+    elif move in ("pan_left", "pan_right"):
+        z = "1.18"
+        x = f"(iw-iw/zoom)*(1-on/{f})" if move == "pan_left" else f"(iw-iw/zoom)*on/{f}"
+        y = cy
+    else:  # tilt_up / tilt_down
+        z = "1.18"
+        x = cx
+        y = f"(ih-ih/zoom)*(1-on/{f})" if move == "tilt_up" else f"(ih-ih/zoom)*on/{f}"
     vf = (f"scale={W * 2}:{H * 2}:force_original_aspect_ratio=increase,crop={W * 2}:{H * 2},"
-          f"zoompan=z='{z}':d={frames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={W}x{H}:fps={fps},"
+          f"zoompan=z='{z}':d={frames}:x='{x}':y='{y}':s={W}x{H}:fps={fps},"
           f"setsar=1{extra},format=yuv420p")
     _ff(["-i", str(img), "-vf", vf, "-frames:v", str(frames), "-r", str(fps), "-c:v", "libx264",
          "-preset", "veryfast", "-crf", "18", "-an", str(out)])
@@ -159,9 +193,10 @@ def render_segments(db, placed: list[Placed], all_shots: dict[int, Shot], work: 
                 parts.append(("still", images[-1] if images else clip, remaining))
         else:
             pics = images[:2] if remaining >= 3.5 else images[:1]
+            kind = "move" if shot.animate else "still"  # motion shot without a clip: camera move effect
             for i, img in enumerate(pics):
                 d = remaining / len(pics)
-                parts.append(("still", img, d))
+                parts.append((kind, img, d))
         for i, (kind, src, d) in enumerate(parts):
             out = work / f"seg_{n:04d}_{i}.mp4"
             if kind == "clip" or src.suffix.lower() == ".mp4":
@@ -171,6 +206,8 @@ def render_segments(db, placed: list[Placed], all_shots: dict[int, Shot], work: 
                     _still_segment(last, d, out, W, H, fps, True, extra)
                 else:
                     _clip_segment(src, d, out, W, H, fps, extra)
+            elif kind == "move":
+                _still_segment(src, d, out, W, H, fps, True, extra, move=camera_move(shot.motion_prompt))
             else:
                 _still_segment(src, d, out, W, H, fps, (n + i) % 2 == 0, extra)
             segs.append(out)

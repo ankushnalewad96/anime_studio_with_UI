@@ -31,6 +31,9 @@
   and tested. Any workflow exported from ComfyUI with "Export (API)" can be used instead: add `{{PROMPT}}`,
   `{{IMAGE_1}}`, `{{SEED}}` and similar placeholders, save it in `/data/workflows/<name>.json`, and set
   `IMAGE_WORKFLOW=custom:<name>` or `VIDEO_WORKFLOW=custom:<name>`.
+- **Small GPUs.** `LOW_VRAM` keeps FLUX.2's text encoder in system RAM (ComfyUI `CLIPLoader` device `cpu`) and caps
+  pictures at 1280×720. `CLIP_MODE=zoom` replaces AI clips with motion-prompt-driven zoom/pan moves in FFmpeg.
+  `COMFYUI_VIDEO_URLS` sends clips to a different (rented) GPU than pictures.
 - **Test mode.** `GEN_BACKEND=mock` swaps the GPU for placeholder pictures, so the full pipeline can be tested in CI
   and on any laptop. `QUEUE_MODE=inline` runs jobs inside the API process (used by the tests).
 

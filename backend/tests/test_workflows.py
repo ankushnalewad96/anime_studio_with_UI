@@ -34,3 +34,18 @@ def test_custom_placeholders():
          "2": {"class_type": "SaveImage", "inputs": {"images": ["1", 0]}}}
     filled, out = fill_custom(g, {"{{SEED}}": 5, "{{PROMPT}}": "hello"})
     assert filled["1"]["inputs"] == {"seed": 5, "text": "x hello"} and out == "2"
+
+
+def test_flux2_low_vram_keeps_text_encoder_on_cpu():
+    g, _ = flux2_klein_graph("a boy", ["a.png"], 1280, 720, low_vram=True)
+    assert g["clip"]["inputs"]["device"] == "cpu"
+    assert g["scale0"]["inputs"]["megapixels"] == 0.5
+
+
+def test_camera_move_from_motion_prompt():
+    from app.pipeline.assemble import camera_move
+
+    assert camera_move("slow push-in toward him, lights flicker") == "push_in"
+    assert camera_move("camera tracks backward as he walks") == "zoom_out"
+    assert camera_move("camera pans left across the room") == "pan_left"
+    assert camera_move("her hair sways slightly") == "push_in"

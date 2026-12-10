@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 from .config import get_settings
 from .models import Setting
 
-EDITABLE = ("gen_backend", "comfyui_urls")
+EDITABLE = ("gen_backend", "comfyui_urls", "comfyui_video_urls", "clip_mode", "low_vram")
 
 
 def runtime_value(db: Session, key: str):
