@@ -238,7 +238,6 @@ def character_master(db: Session, character: Character, seed: int | None = None,
     a = Asset(project_id=project.id, kind="master", path=rel, meta={"prompt": prompt, "character_id": character.id})
     db.add(a)
     db.flush()
-    if not character.master_asset_id:
-        character.master_asset_id = a.id
+    character.master_asset_id = a.id  # newest becomes the master; older ones stay under "Edit"
     db.commit()
     return a.id
