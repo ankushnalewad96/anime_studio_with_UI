@@ -1,3 +1,4 @@
+import os
 from contextlib import contextmanager
 
 from sqlalchemy import create_engine
@@ -11,9 +12,24 @@ class Base(DeclarativeBase):
 
 
 _settings = get_settings()
-_connect_args = {"check_same_thread": False} if _settings.database_url.startswith("sqlite") else {}
+if _settings.database_url.startswith("sqlite"):
+    _connect_args: dict = {"check_same_thread": False}
+else:
+    # psycopg 3 turns repeated queries into server-side prepared statements.
+    # Turn that off: it breaks when a connection is shared after fork().
+    _connect_args = {"prepare_threshold": None}
 engine = create_engine(_settings.database_url, connect_args=_connect_args, pool_pre_ping=True)
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
+
+
+def _reset_pool_after_fork() -> None:
+    # RQ runs every job in a forked child process. The child must not reuse the
+    # parent's open database connections, or both talk over the same socket.
+    engine.dispose(close=False)
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_pool_after_fork)
 
 
 def get_db():

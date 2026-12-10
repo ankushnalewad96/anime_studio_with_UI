@@ -10,6 +10,27 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core
       - run: pip install -r backend/requirements.txt -c backend/constraints.txt pytest httpx
       - run: cd backend && pytest -q
+  integration:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env: { POSTGRES_USER: studio, POSTGRES_PASSWORD: studio, POSTGRES_DB: studio }
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U studio" --health-interval 5s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core
+      - run: pip install -r backend/requirements.txt -c backend/constraints.txt httpx
+      - run: cd backend && python scripts/integration_test.py
+        env:
+          DATABASE_URL: postgresql+psycopg://studio:studio@localhost:5432/studio
+          REDIS_URL: redis://localhost:6379/0
   web:
     runs-on: ubuntu-latest
     steps:
