@@ -23,8 +23,7 @@ DEFAULT_VIDEO_STYLE = (
 )
 
 
-class UserFacingError(RuntimeError):
-    """An error with a plain-English message for the UI."""
+from ..errors import UserFacingError  # noqa: E402  (re-exported for older imports)
 
 
 def resolve_refs(db: Session, project: Project, refs: list[str]) -> list[Character]:

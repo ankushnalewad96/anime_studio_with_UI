@@ -14,10 +14,19 @@ from pathlib import Path
 import requests
 
 from ...config import get_settings
+from ...errors import UserFacingError
 
 
-class ComfyError(RuntimeError):
+class ComfyError(UserFacingError):
     pass
+
+
+def _unreachable(url: str) -> ComfyError:
+    return ComfyError(
+        f"Can't reach ComfyUI at {url}. ComfyUI is not running there, or the address is wrong. "
+        "Start ComfyUI and check the address on the Settings page, "
+        "or switch to Test mode in Settings to try the app without a GPU."
+    )
 
 
 _rr = itertools.count()
@@ -46,7 +55,7 @@ def pick_server(urls: list[str] | None = None) -> str:
         except Exception:
             continue
     if best is None:
-        raise ComfyError(f"Cannot reach any ComfyUI server: {', '.join(urls)}")
+        raise _unreachable(", ".join(urls))
     return best
 
 
@@ -69,6 +78,12 @@ class ComfyClient:
 
     # -- run --------------------------------------------------------------
     def upload_image(self, path: Path) -> str:
+        try:
+            return self._upload_image(path)
+        except (requests.ConnectionError, requests.Timeout) as e:
+            raise _unreachable(self.base) from e
+
+    def _upload_image(self, path: Path) -> str:
         with open(path, "rb") as f:
             r = requests.post(
                 f"{self.base}/upload/image",
@@ -136,9 +151,12 @@ class ComfyClient:
         return files
 
     def run(self, graph: dict, output_node: str, on_tick=None) -> list[tuple[str, bytes]]:
-        pid = self.queue(graph)
-        outputs = self.wait(pid, on_tick=on_tick)
-        files = self.download_outputs(outputs, output_node)
+        try:
+            pid = self.queue(graph)
+            outputs = self.wait(pid, on_tick=on_tick)
+            files = self.download_outputs(outputs, output_node)
+        except (requests.ConnectionError, requests.Timeout) as e:
+            raise _unreachable(self.base) from e
         if not files:
             raise ComfyError("ComfyUI finished but returned no files")
         return files

@@ -49,3 +49,14 @@ def test_camera_move_from_motion_prompt():
     assert camera_move("camera tracks backward as he walks") == "zoom_out"
     assert camera_move("camera pans left across the room") == "pan_left"
     assert camera_move("her hair sways slightly") == "push_in"
+
+
+def test_unreachable_comfyui_gives_plain_message():
+    import pytest
+
+    from app.errors import UserFacingError
+    from app.pipeline.backends.comfyui import ComfyClient
+
+    with pytest.raises(UserFacingError) as e:
+        ComfyClient("http://127.0.0.1:9").upload_image(__import__("pathlib").Path(__file__))
+    assert "Test mode" in str(e.value)

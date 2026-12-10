@@ -579,6 +579,7 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
           <b>Pictures</b>
           <button onClick={preset6gb}>Use the 6 GB GPU preset</button>
         </div>
+        <div className="muted">Use real AI pictures only once ComfyUI is installed and running. Until then, keep Test mode.</div>
         <label className="check"><input type="radio" checked={backend === "comfyui"} onChange={() => setBackend("comfyui")} /> GPU with ComfyUI (real AI pictures)</label>
         <label className="check"><input type="radio" checked={backend === "mock"} onChange={() => setBackend("mock")} /> Test mode (placeholder pictures, no GPU needed)</label>
         <label>ComfyUI address (several? separate with commas)</label>

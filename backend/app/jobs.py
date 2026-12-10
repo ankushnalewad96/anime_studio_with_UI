@@ -80,7 +80,7 @@ def run_job(job_id: str) -> None:
             job.message = "Done"
         db.commit()
     except Exception as e:  # noqa: BLE001
-        from .pipeline.generate import UserFacingError
+        from .errors import UserFacingError
 
         db.rollback()
         job = db.get(Job, job_id)
