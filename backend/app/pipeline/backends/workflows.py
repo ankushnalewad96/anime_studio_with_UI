@@ -1,0 +1,169 @@
+"""ComfyUI workflows in API format, built in code so they can be tested.
+
+Built-in workflows (all Apache 2.0 models, fine for a monetized channel):
+
+  flux2_klein_4b   FLUX.2 [klein] 4B: text-to-image plus up to 3 reference
+                   pictures (your character masters) for consistent faces.
+                   About 8 GB of VRAM with the FP8 file.
+  wan22_ti2v_5b    Wan 2.2 TI2V 5B: turns a still into a 5 second clip.
+                   Runs on 8 GB of VRAM with ComfyUI's offloading (slow), 12 GB+ is comfortable.
+
+Custom workflows: export any workflow from ComfyUI with "Export (API)", put
+placeholders in it ({{PROMPT}}, {{NEGATIVE}}, {{IMAGE_1}}..{{IMAGE_3}}, {{SEED}},
+{{WIDTH}}, {{HEIGHT}}, {{FRAMES}}, {{FPS}}) and save it as
+DATA_DIR/workflows/<name>.json. Then set IMAGE_WORKFLOW or VIDEO_WORKFLOW to
+"custom:<name>".
+"""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+
+from ...config import get_settings
+
+
+@dataclass(frozen=True)
+class ModelFile:
+    folder: str  # ComfyUI models/ sub folder
+    filename: str
+    url: str
+    node: str  # loader node used to check it is installed
+    field: str
+    size: str
+
+
+FLUX2_KLEIN_FILES = [
+    ModelFile("diffusion_models", "flux-2-klein-4b-fp8.safetensors",
+              "https://huggingface.co/black-forest-labs/FLUX.2-klein-4b-fp8/resolve/main/flux-2-klein-4b-fp8.safetensors",
+              "UNETLoader", "unet_name", "3.8 GB"),
+    ModelFile("text_encoders", "qwen_3_4b.safetensors",
+              "https://huggingface.co/Comfy-Org/z_image_turbo/resolve/main/split_files/text_encoders/qwen_3_4b.safetensors",
+              "CLIPLoader", "clip_name", "7.5 GB"),
+    ModelFile("vae", "flux2-vae.safetensors",
+              "https://huggingface.co/Comfy-Org/flux2-dev/resolve/main/split_files/vae/flux2-vae.safetensors",
+              "VAELoader", "vae_name", "0.3 GB"),
+]
+
+WAN22_5B_FILES = [
+    ModelFile("diffusion_models", "wan2.2_ti2v_5B_fp16.safetensors",
+              "https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/diffusion_models/wan2.2_ti2v_5B_fp16.safetensors",
+              "UNETLoader", "unet_name", "10 GB"),
+    ModelFile("text_encoders", "umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+              "https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/main/split_files/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+              "CLIPLoader", "clip_name", "6.7 GB"),
+    ModelFile("vae", "wan2.2_vae.safetensors",
+              "https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/vae/wan2.2_vae.safetensors",
+              "VAELoader", "vae_name", "1.4 GB"),
+]
+
+WORKFLOW_FILES = {"flux2_klein_4b": FLUX2_KLEIN_FILES, "wan22_ti2v_5b": WAN22_5B_FILES}
+
+# Wan's standard negative prompt (the model was trained with Chinese negatives).
+WAN_NEGATIVE = (
+    "色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，整体发灰，最差质量，低质量，"
+    "JPEG压缩残留，丑陋的，残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，"
+    "手指融合，静止不动的画面，杂乱的背景，三条腿，背景人很多，倒着走"
+)
+
+
+def _snap(v: int, step: int) -> int:
+    return max(step, int(round(v / step)) * step)
+
+
+def flux2_klein_graph(prompt: str, ref_images: list[str], width: int, height: int,
+                      steps: int = 4, seed: int = 0, prefix: str = "anime_studio/img") -> tuple[dict, str]:
+    """FLUX.2 [klein] 4B distilled. Each reference picture is VAE-encoded and
+    chained with ReferenceLatent, as in the official ComfyUI template."""
+    width, height = _snap(width, 16), _snap(height, 16)
+    g: dict = {
+        "unet": {"class_type": "UNETLoader", "inputs": {"unet_name": "flux-2-klein-4b-fp8.safetensors", "weight_dtype": "default"}},
+        "clip": {"class_type": "CLIPLoader", "inputs": {"clip_name": "qwen_3_4b.safetensors", "type": "flux2", "device": "default"}},
+        "vae": {"class_type": "VAELoader", "inputs": {"vae_name": "flux2-vae.safetensors"}},
+        "pos": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["clip", 0]}},
+        "neg": {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["pos", 0]}},
+    }
+    pos, neg = ["pos", 0], ["neg", 0]
+    mp = 1.0 if len(ref_images) <= 1 else 0.6
+    for i, name in enumerate(ref_images[:3]):
+        g[f"load{i}"] = {"class_type": "LoadImage", "inputs": {"image": name}}
+        g[f"scale{i}"] = {"class_type": "ImageScaleToTotalPixels",
+                          "inputs": {"image": [f"load{i}", 0], "upscale_method": "lanczos", "megapixels": mp, "resolution_steps": 16}}
+        g[f"enc{i}"] = {"class_type": "VAEEncode", "inputs": {"pixels": [f"scale{i}", 0], "vae": ["vae", 0]}}
+        g[f"refp{i}"] = {"class_type": "ReferenceLatent", "inputs": {"conditioning": pos, "latent": [f"enc{i}", 0]}}
+        g[f"refn{i}"] = {"class_type": "ReferenceLatent", "inputs": {"conditioning": neg, "latent": [f"enc{i}", 0]}}
+        pos, neg = [f"refp{i}", 0], [f"refn{i}", 0]
+    g.update({
+        "latent": {"class_type": "EmptyFlux2LatentImage", "inputs": {"width": width, "height": height, "batch_size": 1}},
+        "sigmas": {"class_type": "Flux2Scheduler", "inputs": {"steps": steps, "width": width, "height": height}},
+        "sampler": {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "euler"}},
+        "noise": {"class_type": "RandomNoise", "inputs": {"noise_seed": seed}},
+        "guider": {"class_type": "CFGGuider", "inputs": {"model": ["unet", 0], "positive": pos, "negative": neg, "cfg": 1.0}},
+        "sample": {"class_type": "SamplerCustomAdvanced", "inputs": {
+            "noise": ["noise", 0], "guider": ["guider", 0], "sampler": ["sampler", 0],
+            "sigmas": ["sigmas", 0], "latent_image": ["latent", 0]}},
+        "decode": {"class_type": "VAEDecode", "inputs": {"samples": ["sample", 0], "vae": ["vae", 0]}},
+        "save": {"class_type": "SaveImage", "inputs": {"images": ["decode", 0], "filename_prefix": prefix}},
+    })
+    return g, "save"
+
+
+def wan22_5b_graph(prompt: str, start_image: str, width: int, height: int, frames: int, fps: int,
+                   steps: int = 20, seed: int = 0, negative: str = WAN_NEGATIVE,
+                   prefix: str = "anime_studio/clip") -> tuple[dict, str]:
+    """Wan 2.2 TI2V 5B image-to-video, as in the official ComfyUI template."""
+    width, height = _snap(width, 32), _snap(height, 32)
+    frames = ((max(frames, 5) - 1) // 4) * 4 + 1
+    g = {
+        "unet": {"class_type": "UNETLoader", "inputs": {"unet_name": "wan2.2_ti2v_5B_fp16.safetensors", "weight_dtype": "default"}},
+        "clip": {"class_type": "CLIPLoader", "inputs": {"clip_name": "umt5_xxl_fp8_e4m3fn_scaled.safetensors", "type": "wan", "device": "default"}},
+        "vae": {"class_type": "VAELoader", "inputs": {"vae_name": "wan2.2_vae.safetensors"}},
+        "shift": {"class_type": "ModelSamplingSD3", "inputs": {"model": ["unet", 0], "shift": 8.0}},
+        "pos": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["clip", 0]}},
+        "neg": {"class_type": "CLIPTextEncode", "inputs": {"text": negative, "clip": ["clip", 0]}},
+        "img": {"class_type": "LoadImage", "inputs": {"image": start_image}},
+        "latent": {"class_type": "Wan22ImageToVideoLatent", "inputs": {
+            "vae": ["vae", 0], "width": width, "height": height, "length": frames, "batch_size": 1,
+            "start_image": ["img", 0]}},
+        "ksampler": {"class_type": "KSampler", "inputs": {
+            "model": ["shift", 0], "positive": ["pos", 0], "negative": ["neg", 0], "latent_image": ["latent", 0],
+            "seed": seed, "steps": steps, "cfg": 5.0, "sampler_name": "uni_pc", "scheduler": "simple", "denoise": 1.0}},
+        "decode": {"class_type": "VAEDecode", "inputs": {"samples": ["ksampler", 0], "vae": ["vae", 0]}},
+        "video": {"class_type": "CreateVideo", "inputs": {"images": ["decode", 0], "fps": float(fps)}},
+        "save": {"class_type": "SaveVideo", "inputs": {
+            "video": ["video", 0], "filename_prefix": prefix, "format": "mp4", "format.codec": "auto"}},
+    }
+    return g, "save"
+
+
+# ---------------------------------------------------------------------------
+# Custom workflows with {{PLACEHOLDERS}}
+# ---------------------------------------------------------------------------
+_NUMERIC = {"{{SEED}}", "{{WIDTH}}", "{{HEIGHT}}", "{{FRAMES}}", "{{FPS}}", "{{STEPS}}"}
+
+
+def fill_custom(graph: dict, values: dict[str, object]) -> tuple[dict, str]:
+    def sub(v):
+        if isinstance(v, str):
+            if v in _NUMERIC and v in values:
+                return values[v]
+            for k, val in values.items():
+                v = v.replace(k, str(val))
+            return v
+        if isinstance(v, list):
+            return [sub(x) for x in v]
+        if isinstance(v, dict):
+            return {k: sub(x) for k, x in v.items()}
+        return v
+
+    filled = sub(graph)
+    out = [nid for nid, n in filled.items() if n.get("class_type", "").startswith(("Save", "VHS_VideoCombine"))]
+    if not out:
+        raise ValueError("Custom workflow has no Save node")
+    return filled, out[-1]
+
+
+def load_custom(name: str) -> dict:
+    p = get_settings().data_dir / "workflows" / f"{name}.json"
+    if not p.exists():
+        raise FileNotFoundError(f"Custom workflow not found: {p}")
+    return json.loads(p.read_text())

@@ -1,0 +1,3 @@
+# CPU-side AI models (no GPU needed). Torch is installed separately (CPU build) in the Dockerfile.
+kokoro>=0.9.4
+faster-whisper>=1.1

@@ -1,0 +1,163 @@
+"""Database tables.
+
+Project  -> the series ("My Second First Year")
+  Character  a look that must stay consistent (Y18, Y30, Ayane...), with a master picture
+  Speaker    a voice (Yuto, Ayane, Boss...) mapped to a TTS voice
+  Episode -> Shot (one picture/clip on screen) and Line (one spoken line under a shot)
+Asset      any file the pipeline makes or you upload (images, clips, audio, renders)
+Job        one unit of background work (generate image, animate, voice, render)
+"""
+import uuid
+from datetime import datetime, timezone
+
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from .db import Base
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class Project(Base):
+    __tablename__ = "projects"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    style_suffix: Mapped[str] = mapped_column(Text, default="")
+    video_style: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+    characters: Mapped[list["Character"]] = relationship(back_populates="project", cascade="all, delete-orphan")
+    speakers: Mapped[list["Speaker"]] = relationship(back_populates="project", cascade="all, delete-orphan")
+    episodes: Mapped[list["Episode"]] = relationship(back_populates="project", cascade="all, delete-orphan")
+
+
+class Character(Base):
+    __tablename__ = "characters"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
+    key: Mapped[str] = mapped_column(String(50))  # e.g. Y18, AYANE
+    name: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text, default="")  # the character block used in prompts
+    aliases: Mapped[list] = mapped_column(JSON, default=list)  # names used on "Upload:" lines
+    master_asset_id: Mapped[int | None] = mapped_column(ForeignKey("assets.id", ondelete="SET NULL"), nullable=True)
+
+    project: Mapped[Project] = relationship(back_populates="characters")
+    master_asset: Mapped["Asset | None"] = relationship(foreign_keys=[master_asset_id])
+
+
+class Speaker(Base):
+    __tablename__ = "speakers"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(100))
+    voice: Mapped[str] = mapped_column(String(100), default="am_michael")
+    speed: Mapped[float] = mapped_column(Float, default=1.0)
+
+    project: Mapped[Project] = relationship(back_populates="speakers")
+
+
+class Episode(Base):
+    __tablename__ = "episodes"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
+    number: Mapped[int] = mapped_column(Integer, default=1)
+    title: Mapped[str] = mapped_column(String(300), default="")
+    music_asset_id: Mapped[int | None] = mapped_column(ForeignKey("assets.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+    project: Mapped[Project] = relationship(back_populates="episodes")
+    shots: Mapped[list["Shot"]] = relationship(
+        back_populates="episode", cascade="all, delete-orphan", order_by="Shot.number"
+    )
+    lines: Mapped[list["Line"]] = relationship(
+        back_populates="episode", cascade="all, delete-orphan", order_by="(Line.shot_number, Line.order)"
+    )
+    shorts: Mapped[list["Short"]] = relationship(back_populates="episode", cascade="all, delete-orphan")
+
+
+class Shot(Base):
+    __tablename__ = "shots"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    episode_id: Mapped[int] = mapped_column(ForeignKey("episodes.id", ondelete="CASCADE"))
+    number: Mapped[int] = mapped_column(Integer)
+    scene_number: Mapped[int] = mapped_column(Integer, default=1)
+    scene_title: Mapped[str] = mapped_column(String(300), default="")
+    quote: Mapped[str] = mapped_column(Text, default="")
+    prompt: Mapped[str] = mapped_column(Text, default="")
+    refs: Mapped[list] = mapped_column(JSON, default=list)  # character keys
+    animate: Mapped[bool] = mapped_column(Boolean, default=False)
+    motion_prompt: Mapped[str] = mapped_column(Text, default="")
+    memory: Mapped[bool] = mapped_column(Boolean, default=False)  # flashback colour filter
+    overlay_text: Mapped[str] = mapped_column(Text, default="")
+    reuse_of: Mapped[int | None] = mapped_column(Integer, nullable=True)  # reuse another shot's pictures
+    min_duration: Mapped[float] = mapped_column(Float, default=0.0)
+    notes: Mapped[str] = mapped_column(Text, default="")
+    # Chosen pictures (asset ids, shown back to back) and chosen clip
+    selected_images: Mapped[list] = mapped_column(JSON, default=list)
+    video_asset_id: Mapped[int | None] = mapped_column(ForeignKey("assets.id", ondelete="SET NULL"), nullable=True)
+
+    episode: Mapped[Episode] = relationship(back_populates="shots")
+
+
+class Line(Base):
+    __tablename__ = "lines"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    episode_id: Mapped[int] = mapped_column(ForeignKey("episodes.id", ondelete="CASCADE"))
+    shot_number: Mapped[int] = mapped_column(Integer)
+    order: Mapped[int] = mapped_column(Integer, default=0)
+    speaker: Mapped[str] = mapped_column(String(100), default="")
+    kind: Mapped[str] = mapped_column(String(20), default="voice")  # voice | title | sfx
+    text: Mapped[str] = mapped_column(Text, default="")
+    audio_asset_id: Mapped[int | None] = mapped_column(ForeignKey("assets.id", ondelete="SET NULL"), nullable=True)
+    duration: Mapped[float] = mapped_column(Float, default=0.0)
+    words: Mapped[list] = mapped_column(JSON, default=list)  # [{w, start, end}] from Whisper
+
+    episode: Mapped[Episode] = relationship(back_populates="lines")
+
+
+class Short(Base):
+    __tablename__ = "shorts"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    episode_id: Mapped[int] = mapped_column(ForeignKey("episodes.id", ondelete="CASCADE"))
+    title: Mapped[str] = mapped_column(String(300), default="")
+    shot_numbers: Mapped[list] = mapped_column(JSON, default=list)
+    end_text: Mapped[str] = mapped_column(Text, default="")
+
+    episode: Mapped[Episode] = relationship(back_populates="shorts")
+
+
+class Asset(Base):
+    __tablename__ = "assets"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=True)
+    kind: Mapped[str] = mapped_column(String(30))  # image | video | audio | render | subtitle | master | music
+    path: Mapped[str] = mapped_column(String(500))  # relative to DATA_DIR
+    shot_id: Mapped[int | None] = mapped_column(ForeignKey("shots.id", ondelete="CASCADE"), nullable=True)
+    meta: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class Job(Base):
+    __tablename__ = "jobs"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    type: Mapped[str] = mapped_column(String(50))
+    queue: Mapped[str] = mapped_column(String(20), default="cpu")
+    status: Mapped[str] = mapped_column(String(20), default="queued")  # queued|running|done|failed
+    progress: Mapped[float] = mapped_column(Float, default=0.0)
+    message: Mapped[str] = mapped_column(Text, default="")
+    error: Mapped[str] = mapped_column(Text, default="")
+    params: Mapped[dict] = mapped_column(JSON, default=dict)
+    result: Mapped[dict] = mapped_column(JSON, default=dict)
+    project_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    episode_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    shot_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+
+class Setting(Base):
+    __tablename__ = "settings"
+    key: Mapped[str] = mapped_column(String(100), primary_key=True)
+    value: Mapped[dict | list | str | int | float | bool | None] = mapped_column(JSON, nullable=True)

@@ -1,0 +1,26 @@
+"""Settings that can be changed from the web UI (stored in the database) and
+fall back to environment variables."""
+from sqlalchemy.orm import Session
+
+from .config import get_settings
+from .models import Setting
+
+EDITABLE = ("gen_backend", "comfyui_urls")
+
+
+def runtime_value(db: Session, key: str):
+    row = db.get(Setting, key)
+    if row is not None and row.value not in (None, ""):
+        return row.value
+    return getattr(get_settings(), key)
+
+
+def set_runtime_value(db: Session, key: str, value) -> None:
+    if key not in EDITABLE:
+        raise KeyError(key)
+    row = db.get(Setting, key)
+    if row is None:
+        db.add(Setting(key=key, value=value))
+    else:
+        row.value = value
+    db.commit()

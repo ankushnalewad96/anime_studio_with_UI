@@ -1,0 +1,127 @@
+# Anime Studio
+#   docker compose up -d --build                 -> app at http://localhost:3000 (API docs: /api/docs)
+#   docker compose --profile gpu up -d --build   -> also starts ComfyUI on your NVIDIA GPU
+#
+# Settings come from the .env file (copy .env.example to .env first).
+
+x-backend: &backend
+  build:
+    context: .
+    dockerfile: backend/Dockerfile
+  image: anime-studio-backend:latest
+  env_file:
+    - path: .env
+      required: false
+  environment:
+    DATABASE_URL: postgresql+psycopg://studio:${POSTGRES_PASSWORD:-studio}@db:5432/studio
+    REDIS_URL: redis://redis:6379/0
+    QUEUE_MODE: redis
+    DATA_DIR: /data
+  volumes:
+    - studio-data:/data
+  depends_on:
+    db:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+  extra_hosts:
+    - "host.docker.internal:host-gateway"  # reach ComfyUI running on your own PC
+  restart: unless-stopped
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: studio
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-studio}
+      POSTGRES_DB: studio
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U studio"]
+      interval: 5s
+      retries: 20
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 20
+    restart: unless-stopped
+
+  api:
+    <<: *backend
+    command: ["sh", "-c", "python -m app.seed && uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2"]
+    # Not published on the host (ComfyUI Desktop also uses port 8000). The web
+    # container proxies /api to it, so the API docs are at http://localhost:3000/api/docs
+    expose:
+      - "8000"
+
+  # Talks to ComfyUI. One worker per GPU server keeps the GPU busy without overloading it.
+  worker-gpu:
+    <<: *backend
+    command: ["python", "-m", "app.worker", "gpu"]
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    healthcheck:
+      disable: true
+
+  # Voices (Kokoro), subtitles (Whisper) and editing (FFmpeg) on the CPU.
+  worker-cpu:
+    <<: *backend
+    command: ["python", "-m", "app.worker", "cpu"]
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    healthcheck:
+      disable: true
+
+  web:
+    build: ./web
+    ports:
+      - "3000:80"
+    depends_on:
+      - api
+    restart: unless-stopped
+
+  # Optional: ComfyUI on this machine's NVIDIA GPU (needs the NVIDIA Container Toolkit,
+  # included in Docker Desktop on Windows with WSL 2). First start downloads ~30 GB of models.
+  comfyui:
+    profiles: ["gpu"]
+    build: ./comfyui
+    ports:
+      - "8188:8188"
+    environment:
+      COMFYUI_ARGS: ${COMFYUI_ARGS:-}
+    volumes:
+      - comfy-models:/opt/ComfyUI/models
+      - comfy-output:/opt/ComfyUI/output
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    restart: unless-stopped
+
+volumes:
+  studio-data:
+  pg-data:
+  redis-data:
+  comfy-models:
+  comfy-output:

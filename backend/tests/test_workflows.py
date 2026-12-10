@@ -1,0 +1,36 @@
+from app.pipeline.backends.workflows import fill_custom, flux2_klein_graph, wan22_5b_graph
+
+
+def _links_ok(g):
+    for nid, node in g.items():
+        for v in node["inputs"].values():
+            if isinstance(v, list) and len(v) == 2 and isinstance(v[0], str):
+                assert v[0] in g, f"{nid} links to missing node {v[0]}"
+
+
+def test_flux2_graph_with_two_refs():
+    g, out = flux2_klein_graph("a boy", ["a.png", "b.png"], 1536, 864)
+    _links_ok(g)
+    assert out == "save"
+    assert g["guider"]["inputs"]["positive"] == ["refp1", 0]
+    assert g["latent"]["inputs"]["width"] == 1536
+
+
+def test_flux2_graph_without_refs():
+    g, _ = flux2_klein_graph("a wall", [], 1530, 860)
+    _links_ok(g)
+    assert g["guider"]["inputs"]["positive"] == ["pos", 0]
+    assert g["latent"]["inputs"]["width"] % 16 == 0
+
+
+def test_wan_graph():
+    g, out = wan22_5b_graph("he blinks", "x.png", 1280, 704, 120, 24)
+    _links_ok(g)
+    assert g["latent"]["inputs"]["length"] == 117  # snapped to 4n+1
+
+
+def test_custom_placeholders():
+    g = {"1": {"class_type": "KSampler", "inputs": {"seed": "{{SEED}}", "text": "x {{PROMPT}}"}},
+         "2": {"class_type": "SaveImage", "inputs": {"images": ["1", 0]}}}
+    filled, out = fill_custom(g, {"{{SEED}}": 5, "{{PROMPT}}": "hello"})
+    assert filled["1"]["inputs"] == {"seed": 5, "text": "x hello"} and out == "2"

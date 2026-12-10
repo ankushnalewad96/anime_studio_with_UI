@@ -1,0 +1,72 @@
+// Small typed wrapper around the backend API.
+
+export type Character = {
+  id: number; key: string; name: string; description: string; aliases: string[];
+  master_asset_id: number | null; master_url: string | null;
+};
+export type Speaker = { id: number; name: string; voice: string; speed: number };
+export type Project = {
+  id: number; name: string; style_suffix: string; video_style: string;
+  characters: Character[]; speakers: Speaker[];
+  episodes: { id: number; number: number; title: string; shots: number }[];
+};
+export type Shot = {
+  id: number; number: number; scene_number: number; scene_title: string; quote: string; prompt: string;
+  refs: string[]; animate: boolean; motion_prompt: string; memory: boolean; overlay_text: string;
+  reuse_of: number | null; min_duration: number; notes: string;
+  selected_images: number[]; selected_urls: (string | null)[];
+  video_asset_id: number | null; video_url: string | null;
+};
+export type Line = {
+  id: number; shot_number: number; order: number; speaker: string; kind: string; text: string;
+  duration: number; audio_url: string | null;
+};
+export type Asset = { id: number; kind: string; url: string; meta: Record<string, any>; created_at: string };
+export type Short = { id: number; title: string; shot_numbers: number[]; end_text: string };
+export type Episode = {
+  id: number; project_id: number; number: number; title: string; music_url: string | null;
+  shots: Shot[]; lines: Line[]; shorts: Short[]; renders: Asset[];
+};
+export type Job = {
+  id: string; type: string; queue: string; status: "queued" | "running" | "done" | "failed";
+  progress: number; message: string; error: string; params: any; result: any;
+  episode_id: number | null; shot_id: number | null; created_at: string;
+};
+export type SystemInfo = {
+  gen_backend: string; comfyui_urls: string; image_workflow: string; video_workflow: string;
+  tts_backend: string; queue_mode: string;
+  servers: { url: string; online: boolean; gpu?: string; vram_gb?: number; error?: string;
+             missing_models: { file: string; folder: string; size: string }[] }[];
+};
+
+async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const init: RequestInit = { method };
+  if (body instanceof FormData) init.body = body;
+  else if (body !== undefined) {
+    init.body = JSON.stringify(body);
+    init.headers = { "Content-Type": "application/json" };
+  }
+  const r = await fetch(`/api${path}`, init);
+  if (!r.ok) {
+    let msg = `${r.status} ${r.statusText}`;
+    try {
+      const j = await r.json();
+      msg = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail ?? j);
+    } catch { /* not json */ }
+    throw new Error(msg);
+  }
+  return r.json();
+}
+
+export const api = {
+  get: <T,>(p: string) => req<T>("GET", p),
+  post: <T,>(p: string, b?: unknown) => req<T>("POST", p, b ?? {}),
+  patch: <T,>(p: string, b: unknown) => req<T>("PATCH", p, b),
+  put: <T,>(p: string, b: unknown) => req<T>("PUT", p, b),
+  del: <T,>(p: string) => req<T>("DELETE", p),
+  upload: <T,>(p: string, file: File, field = "file") => {
+    const fd = new FormData();
+    fd.append(field, file);
+    return req<T>("POST", p, fd);
+  },
+};

@@ -1,0 +1,618 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api, Asset, Character, Episode, Job, Line, Project, Shot, Short, Speaker, SystemInfo } from "./api";
+
+// ---------------------------------------------------------------------------
+// Tiny hash router: #/  #/project/1  #/episode/2  #/settings
+// ---------------------------------------------------------------------------
+function useRoute(): [string[], (to: string) => void] {
+  const parse = () => window.location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
+  const [route, setRoute] = useState(parse);
+  useEffect(() => {
+    const on = () => setRoute(parse());
+    window.addEventListener("hashchange", on);
+    return () => window.removeEventListener("hashchange", on);
+  }, []);
+  return [route, (to: string) => { window.location.hash = to; }];
+}
+
+// Shared job list, polled while anything is running.
+function useJobs() {
+  const [jobs, setJobs] = useState<Job[]>([]);
+  const [tick, setTick] = useState(0);
+  const refresh = useCallback(() => setTick((t) => t + 1), []);
+  useEffect(() => {
+    let alive = true;
+    api.get<Job[]>("/jobs?limit=60").then((j) => alive && setJobs(j)).catch(() => {});
+    return () => { alive = false; };
+  }, [tick]);
+  const active = jobs.some((j) => j.status === "queued" || j.status === "running");
+  useEffect(() => {
+    const t = setInterval(refresh, active ? 2000 : 10000);
+    return () => clearInterval(t);
+  }, [active, refresh]);
+  return { jobs, refresh, active };
+}
+
+type JobsCtx = ReturnType<typeof useJobs>;
+
+export default function App() {
+  const [route, go] = useRoute();
+  const jobsCtx = useJobs();
+  const [showJobs, setShowJobs] = useState(false);
+  const [error, setError] = useState("");
+  const running = jobsCtx.jobs.filter((j) => j.status === "running" || j.status === "queued").length;
+  const failedRecent = jobsCtx.jobs.filter((j) => j.status === "failed").length;
+
+  const notify = useCallback((e: unknown) => setError(e instanceof Error ? e.message : String(e)), []);
+
+  let page;
+  if (route[0] === "project" && route[1]) page = <ProjectPage id={+route[1]} go={go} notify={notify} jobs={jobsCtx} />;
+  else if (route[0] === "episode" && route[1]) page = <EpisodePage id={+route[1]} go={go} notify={notify} jobs={jobsCtx} />;
+  else if (route[0] === "settings") page = <SettingsPage notify={notify} />;
+  else page = <Home go={go} notify={notify} />;
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <a className="brand" href="#/">🎬 Anime Studio</a>
+        <nav>
+          <a href="#/">Series</a>
+          <a href="#/settings">Settings</a>
+        </nav>
+        <button className={`jobs-btn ${running ? "busy" : ""}`} onClick={() => setShowJobs(!showJobs)}>
+          {running ? `⏳ ${running} working` : "Jobs"}{failedRecent ? ` · ⚠ ${failedRecent}` : ""}
+        </button>
+      </header>
+      {error && (
+        <div className="error-bar" onClick={() => setError("")}>
+          ⚠ {error} <span className="muted">(click to close)</span>
+        </div>
+      )}
+      <main>{page}</main>
+      {showJobs && <JobsDrawer ctx={jobsCtx} onClose={() => setShowJobs(false)} notify={notify} />}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Home: list of series
+// ---------------------------------------------------------------------------
+function Home({ go, notify }: { go: (s: string) => void; notify: (e: unknown) => void }) {
+  const [projects, setProjects] = useState<Project[] | null>(null);
+  const [name, setName] = useState("");
+  useEffect(() => { api.get<Project[]>("/projects").then(setProjects).catch(notify); }, [notify]);
+  const create = async () => {
+    try {
+      const p = await api.post<Project>("/projects", { name: name || "New series" });
+      go(`/project/${p.id}`);
+    } catch (e) { notify(e); }
+  };
+  return (
+    <div className="page">
+      <h1>Your series</h1>
+      {projects === null ? <p>Loading…</p> : (
+        <div className="cards">
+          {projects.map((p) => (
+            <a key={p.id} className="card link-card" href={`#/project/${p.id}`}>
+              <h3>{p.name}</h3>
+              <p className="muted">{p.characters.length} characters · {p.episodes.length} episodes</p>
+            </a>
+          ))}
+        </div>
+      )}
+      <div className="row gap">
+        <input placeholder="New series name" value={name} onChange={(e) => setName(e.target.value)} />
+        <button onClick={create}>+ New series</button>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Project page: characters, voices, episodes
+// ---------------------------------------------------------------------------
+function ProjectPage({ id, go, notify, jobs }: { id: number; go: (s: string) => void; notify: (e: unknown) => void; jobs: JobsCtx }) {
+  const [p, setP] = useState<Project | null>(null);
+  const [voices, setVoices] = useState<string[]>([]);
+  const load = useCallback(() => api.get<Project>(`/projects/${id}`).then(setP).catch(notify), [id, notify]);
+  useEffect(() => { load(); api.get<string[]>("/voices").then(setVoices).catch(() => {}); }, [load]);
+  // reload when a master-picture job finishes
+  const doneCount = jobs.jobs.filter((j) => j.type === "character_master" && j.status === "done").length;
+  useEffect(() => { load(); }, [doneCount, load]);
+
+  if (!p) return <div className="page">Loading…</div>;
+  return (
+    <div className="page">
+      <h1>{p.name}</h1>
+
+      <section>
+        <h2>1 · Characters</h2>
+        <p className="muted">
+          Every shot uses these master pictures as references, so faces stay the same. Upload the masters you already
+          made, or click “Generate”. Characters without a picture (like the hidden-face Stranger) use their text only.
+        </p>
+        <div className="cards">
+          {p.characters.map((c) => <CharacterCard key={c.id} c={c} reload={load} notify={notify} jobs={jobs} />)}
+        </div>
+        <AddCharacter projectId={p.id} reload={load} notify={notify} />
+      </section>
+
+      <section>
+        <h2>2 · Voices</h2>
+        <p className="muted">Kokoro voices (Apache 2.0, free for monetized videos). Changing a voice re-records that speaker's lines next time.</p>
+        <table className="table">
+          <thead><tr><th>Speaker</th><th>Voice</th><th>Speed</th><th>Try it</th></tr></thead>
+          <tbody>
+            {p.speakers.map((s) => <SpeakerRow key={s.id} s={s} voices={voices} notify={notify} />)}
+          </tbody>
+        </table>
+      </section>
+
+      <section>
+        <h2>3 · Episodes</h2>
+        <div className="cards">
+          {p.episodes.map((e) => (
+            <a key={e.id} className="card link-card" href={`#/episode/${e.id}`}>
+              <h3>Episode {e.number}</h3>
+              <p>{e.title}</p>
+              <p className="muted">{e.shots} shots</p>
+            </a>
+          ))}
+        </div>
+        <ImportPack projectId={p.id} onDone={(eid) => go(`/episode/${eid}`)} notify={notify} />
+      </section>
+
+      <section>
+        <h2>Look of the series</h2>
+        <StyleEditor p={p} reload={load} notify={notify} />
+      </section>
+    </div>
+  );
+}
+
+function CharacterCard({ c, reload, notify, jobs }: { c: Character; reload: () => void; notify: (e: unknown) => void; jobs: JobsCtx }) {
+  const [open, setOpen] = useState(false);
+  const [desc, setDesc] = useState(c.description);
+  const [masters, setMasters] = useState<Asset[]>([]);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const busy = jobs.jobs.some((j) => j.type === "character_master" && j.params?.character_id === c.id && (j.status === "queued" || j.status === "running"));
+  const loadMasters = () => api.get<Asset[]>(`/characters/${c.id}/masters`).then(setMasters).catch(notify);
+  useEffect(() => { if (open) loadMasters(); }, [open, c.master_asset_id]);
+
+  return (
+    <div className="card char-card">
+      <div className="thumb">{c.master_url ? <img src={c.master_url} alt={c.name} /> : <div className="empty">No master picture</div>}</div>
+      <h3>{c.name} <span className="chip">{c.key}</span></h3>
+      <div className="row gap wrap">
+        <button onClick={() => fileRef.current?.click()}>Upload</button>
+        <button disabled={busy} onClick={() => api.post(`/characters/${c.id}/generate-master`).then(jobs.refresh).catch(notify)}>
+          {busy ? "Generating…" : "Generate"}
+        </button>
+        <button className="ghost" onClick={() => setOpen(!open)}>{open ? "Close" : "Edit"}</button>
+      </div>
+      <input ref={fileRef} type="file" accept="image/*" hidden onChange={async (e) => {
+        const f = e.target.files?.[0];
+        if (f) { try { await api.upload(`/characters/${c.id}/master`, f); reload(); } catch (err) { notify(err); } }
+      }} />
+      {open && (
+        <div className="stack">
+          <label>Description used in every prompt</label>
+          <textarea rows={6} value={desc} onChange={(e) => setDesc(e.target.value)} />
+          <button onClick={() => api.patch(`/characters/${c.id}`, { description: desc }).then(reload).catch(notify)}>Save</button>
+          {masters.length > 0 && <label>All master pictures (click to use)</label>}
+          <div className="variants">
+            {masters.map((a) => (
+              <img key={a.id} src={a.url} className={a.id === c.master_asset_id ? "picked" : ""}
+                   onClick={() => api.put(`/characters/${c.id}/master`, { asset_id: a.id }).then(reload).catch(notify)} />
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AddCharacter({ projectId, reload, notify }: { projectId: number; reload: () => void; notify: (e: unknown) => void }) {
+  const [key, setKey] = useState("");
+  const [name, setName] = useState("");
+  return (
+    <div className="row gap wrap">
+      <input placeholder="Short key (e.g. RIN)" value={key} onChange={(e) => setKey(e.target.value)} />
+      <input placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} />
+      <button onClick={() => api.post(`/projects/${projectId}/characters`, { key, name, aliases: [name] })
+        .then(() => { setKey(""); setName(""); reload(); }).catch(notify)}>+ Add character</button>
+    </div>
+  );
+}
+
+function SpeakerRow({ s, voices, notify }: { s: Speaker; voices: string[]; notify: (e: unknown) => void }) {
+  const [voice, setVoice] = useState(s.voice);
+  const [speed, setSpeed] = useState(s.speed);
+  const [url, setUrl] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const save = (v: string, sp: number) => api.patch(`/speakers/${s.id}`, { voice: v, speed: sp }).catch(notify);
+  return (
+    <tr>
+      <td><b>{s.name}</b></td>
+      <td>
+        <select value={voice} onChange={(e) => { setVoice(e.target.value); save(e.target.value, speed); }}>
+          {voices.map((v) => <option key={v}>{v}</option>)}
+        </select>
+      </td>
+      <td>
+        <input type="number" step={0.05} min={0.6} max={1.4} value={speed} style={{ width: 70 }}
+               onChange={(e) => setSpeed(+e.target.value)} onBlur={() => save(voice, speed)} />
+      </td>
+      <td className="row gap">
+        <button disabled={busy} onClick={async () => {
+          setBusy(true);
+          try { const r = await api.post<{ url: string }>(`/speakers/${s.id}/preview`); setUrl(r.url + "?t=" + Date.now()); }
+          catch (e) { notify(e); } finally { setBusy(false); }
+        }}>{busy ? "…" : "▶ Preview"}</button>
+        {url && <audio src={url} controls autoPlay />}
+      </td>
+    </tr>
+  );
+}
+
+function ImportPack({ projectId, onDone, notify }: { projectId: number; onDone: (eid: number) => void; notify: (e: unknown) => void }) {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const send = async (body: File | string) => {
+    setBusy(true);
+    try {
+      let r: { episode_id: number };
+      if (typeof body === "string") {
+        const fd = new FormData();
+        fd.append("text", body);
+        r = await api.post(`/projects/${projectId}/import`, fd);
+      } else r = await api.upload(`/projects/${projectId}/import`, body);
+      onDone(r.episode_id);
+    } catch (e) { notify(e); } finally { setBusy(false); }
+  };
+  return (
+    <details className="card">
+      <summary>+ Add an episode from a production pack</summary>
+      <p className="muted">Export your production pack doc as Markdown (.md) and upload it, or paste its text below.</p>
+      <input type="file" accept=".md,.txt" onChange={(e) => e.target.files?.[0] && send(e.target.files[0])} />
+      <textarea rows={6} placeholder="…or paste the production pack here" value={text} onChange={(e) => setText(e.target.value)} />
+      <button disabled={busy || !text} onClick={() => send(text)}>{busy ? "Importing…" : "Import"}</button>
+    </details>
+  );
+}
+
+function StyleEditor({ p, reload, notify }: { p: Project; reload: () => void; notify: (e: unknown) => void }) {
+  const [style, setStyle] = useState(p.style_suffix);
+  const [video, setVideo] = useState(p.video_style);
+  return (
+    <div className="stack">
+      <label>Picture style (added to the end of every picture prompt)</label>
+      <textarea rows={3} value={style} onChange={(e) => setStyle(e.target.value)} />
+      <label>Motion style (added to every clip prompt)</label>
+      <textarea rows={2} value={video} onChange={(e) => setVideo(e.target.value)} />
+      <button onClick={() => api.patch(`/projects/${p.id}`, { style_suffix: style, video_style: video }).then(reload).catch(notify)}>Save style</button>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Episode page: the shot board
+// ---------------------------------------------------------------------------
+function EpisodePage({ id, go, notify, jobs }: { id: number; go: (s: string) => void; notify: (e: unknown) => void; jobs: JobsCtx }) {
+  const [ep, setEp] = useState<Episode | null>(null);
+  const [project, setProject] = useState<Project | null>(null);
+  const [tab, setTab] = useState<"shots" | "renders">("shots");
+  const [from, setFrom] = useState(1);
+  const [to, setTo] = useState(8);
+  const [animate, setAnimate] = useState(true);
+  const [scene, setScene] = useState<number | "all">("all");
+
+  const load = useCallback(() => api.get<Episode>(`/episodes/${id}`).then(setEp).catch(notify), [id, notify]);
+  useEffect(() => { load(); }, [load]);
+  useEffect(() => { if (ep) api.get<Project>(`/projects/${ep.project_id}`).then(setProject).catch(() => {}); }, [ep?.project_id]);
+  // Reload when one of this episode's jobs finishes.
+  const finished = jobs.jobs.filter((j) => j.episode_id === id && (j.status === "done" || j.status === "failed")).length;
+  useEffect(() => { load(); }, [finished, load]);
+
+  const jobFor = useMemo(() => {
+    const m = new Map<number, Job>();
+    for (const j of jobs.jobs) if (j.shot_id && !m.has(j.shot_id)) m.set(j.shot_id, j);
+    return m;
+  }, [jobs.jobs]);
+
+  if (!ep) return <div className="page">Loading…</div>;
+  const linesBy = new Map<number, Line[]>();
+  ep.lines.forEach((l) => linesBy.set(l.shot_number, [...(linesBy.get(l.shot_number) || []), l]));
+  const scenes = Array.from(new Map(ep.shots.map((s) => [s.scene_number, s.scene_title])).entries());
+  const visible = ep.shots.filter((s) => scene === "all" || s.scene_number === scene);
+  const done = ep.shots.filter((s) => s.selected_images.length || s.reuse_of).length;
+  const clips = ep.shots.filter((s) => s.animate && s.video_asset_id).length;
+  const voiced = ep.lines.filter((l) => l.kind === "voice" && l.audio_url).length;
+  const range = { shot_from: from, shot_to: to };
+  const act = (path: string, body?: unknown) => api.post(path, body).then(() => { jobs.refresh(); }).catch(notify);
+
+  return (
+    <div className="page wide">
+      <div className="row between wrap">
+        <div>
+          <a className="muted" href={`#/project/${ep.project_id}`}>← {project?.name ?? "Series"}</a>
+          <h1>Episode {ep.number}: {ep.title}</h1>
+          <p className="muted">
+            Pictures {done}/{ep.shots.length} · Clips {clips}/{ep.shots.filter((s) => s.animate).length} ·
+            Voice lines {voiced}/{ep.lines.filter((l) => l.kind === "voice").length}
+          </p>
+        </div>
+        <div className="tabs">
+          <button className={tab === "shots" ? "on" : ""} onClick={() => setTab("shots")}>Shots</button>
+          <button className={tab === "renders" ? "on" : ""} onClick={() => setTab("renders")}>Videos & Shorts ({ep.renders.length})</button>
+        </div>
+      </div>
+
+      <div className="card toolbar">
+        <b>Make shots</b>
+        <input type="number" min={1} value={from} onChange={(e) => setFrom(+e.target.value)} />
+        <span>to</span>
+        <input type="number" min={1} value={to} onChange={(e) => setTo(+e.target.value)} />
+        <label className="check"><input type="checkbox" checked={animate} onChange={(e) => setAnimate(e.target.checked)} /> animate motion shots</label>
+        <button className="primary" onClick={() => act(`/episodes/${ep.id}/produce`, { ...range, animate })}>▶ Make everything</button>
+        <span className="muted">or step by step:</span>
+        <button onClick={() => act(`/episodes/${ep.id}/voices`, range)}>Voices</button>
+        <button onClick={() => act(`/episodes/${ep.id}/render`, range)}>Edit video</button>
+        <label className="ghost-btn">
+          🎵 {ep.music_url ? "Change music" : "Add music"}
+          <input type="file" accept="audio/*" hidden onChange={(e) => e.target.files?.[0] &&
+            api.upload(`/episodes/${ep.id}/music`, e.target.files[0]).then(load).catch(notify)} />
+        </label>
+      </div>
+
+      {tab === "shots" ? (
+        <>
+          <div className="row gap wrap scene-filter">
+            <button className={scene === "all" ? "on" : ""} onClick={() => setScene("all")}>All scenes</button>
+            {scenes.map(([n, t]) => (
+              <button key={n} className={scene === n ? "on" : ""} onClick={() => setScene(n)}>Scene {n}: {t}</button>
+            ))}
+          </div>
+          <div className="shots">
+            {visible.map((s) => (
+              <ShotCard key={s.id} shot={s} lines={linesBy.get(s.number) || []} job={jobFor.get(s.id)}
+                        characters={project?.characters || []} reload={load} notify={notify} refreshJobs={jobs.refresh} />
+            ))}
+          </div>
+        </>
+      ) : (
+        <RendersTab ep={ep} notify={notify} refreshJobs={jobs.refresh} reload={load} />
+      )}
+    </div>
+  );
+}
+
+function ShotCard({ shot, lines, job, characters, reload, notify, refreshJobs }: {
+  shot: Shot; lines: Line[]; job?: Job; characters: Character[];
+  reload: () => void; notify: (e: unknown) => void; refreshJobs: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [form, setForm] = useState(shot);
+  const [assets, setAssets] = useState<Asset[]>([]);
+  const fileRef = useRef<HTMLInputElement>(null);
+  useEffect(() => setForm(shot), [shot]);
+  useEffect(() => { if (open) api.get<Asset[]>(`/shots/${shot.id}/assets`).then(setAssets).catch(notify); }, [open, shot]);
+  const busy = job && (job.status === "queued" || job.status === "running");
+
+  const toggleImage = (aid: number) => {
+    let sel = shot.selected_images.includes(aid) ? shot.selected_images.filter((x) => x !== aid) : [...shot.selected_images, aid];
+    if (sel.length > 2) sel = sel.slice(-2);
+    api.patch(`/shots/${shot.id}`, { selected_images: sel }).then(reload).catch(notify);
+  };
+  const save = () => api.patch(`/shots/${shot.id}`, {
+    prompt: form.prompt, refs: form.refs, animate: form.animate, motion_prompt: form.motion_prompt,
+    memory: form.memory, overlay_text: form.overlay_text,
+  }).then(reload).catch(notify);
+  const run = (path: string) => api.post(path).then(refreshJobs).catch(notify);
+
+  return (
+    <div className={`card shot ${shot.memory ? "memory" : ""}`}>
+      <div className="shot-media">
+        {shot.video_url ? <video src={shot.video_url} muted loop playsInline controls preload="metadata" /> :
+          shot.selected_urls[0] ? <img src={shot.selected_urls[0]!} /> :
+            <div className="empty">{shot.reuse_of ? `Reuses shot ${shot.reuse_of}` : "No picture yet"}</div>}
+        {shot.selected_urls[1] && <img className="second" src={shot.selected_urls[1]!} />}
+      </div>
+      <div className="shot-body">
+        <div className="row between">
+          <b>Shot {shot.number}</b>
+          <span>
+            {shot.refs.map((r) => <span key={r} className="chip">{r}</span>)}
+            {shot.animate && <span className="chip motion">motion</span>}
+            {shot.memory && <span className="chip mem">flashback</span>}
+          </span>
+        </div>
+        {lines.map((l) => (
+          <div key={l.id} className="line">
+            {l.kind === "voice" ? <b>{l.speaker}: </b> : <i>{l.kind}: </i>}{l.text}
+            {l.audio_url && <audio src={l.audio_url} controls preload="none" />}
+          </div>
+        ))}
+        {shot.overlay_text && <div className="muted">On screen: “{shot.overlay_text}”</div>}
+        {job && (
+          <div className={`job-status ${job.status}`}>
+            {job.status === "failed" ? `⚠ ${job.error}` : job.status === "done" ? `✓ ${job.type.replace("_", " ")} done` : `${job.type.replace("_", " ")}: ${job.message || job.status}`}
+            {busy && <progress value={job.progress} max={1} />}
+          </div>
+        )}
+        <div className="row gap wrap">
+          {!shot.reuse_of && <button disabled={!!busy} onClick={() => run(`/shots/${shot.id}/images`)}>🖼 {shot.selected_images.length ? "New pictures" : "Make pictures"}</button>}
+          {shot.animate && <button disabled={!!busy} onClick={() => run(`/shots/${shot.id}/clip`)}>🎞 {shot.video_url ? "Re-animate" : "Animate"}</button>}
+          <button className="ghost" onClick={() => fileRef.current?.click()}>Upload</button>
+          <button className="ghost" onClick={() => setOpen(!open)}>{open ? "Close" : "Edit"}</button>
+          <input ref={fileRef} type="file" accept="image/*,video/mp4" hidden onChange={(e) => e.target.files?.[0] &&
+            api.upload(`/shots/${shot.id}/upload`, e.target.files[0]).then(reload).catch(notify)} />
+        </div>
+        {open && (
+          <div className="stack">
+            {assets.filter((a) => a.kind === "image").length > 0 && (
+              <>
+                <label>Pictures for this shot (click to choose up to 2, shown A then B)</label>
+                <div className="variants">
+                  {assets.filter((a) => a.kind === "image").map((a) => (
+                    <img key={a.id} src={a.url} className={shot.selected_images.includes(a.id) ? "picked" : ""}
+                         onClick={() => toggleImage(a.id)} title={`seed ${a.meta.seed ?? ""}`} />
+                  ))}
+                </div>
+              </>
+            )}
+            <label>Picture prompt</label>
+            <textarea rows={6} value={form.prompt} onChange={(e) => setForm({ ...form, prompt: e.target.value })} />
+            <label>Characters in this shot (their master pictures are used)</label>
+            <div className="row gap wrap">
+              {characters.map((c) => {
+                const on = form.refs.some((r) => r.toLowerCase() === c.key.toLowerCase() || c.aliases.map((a) => a.toLowerCase()).includes(r.toLowerCase()));
+                return (
+                  <label key={c.id} className="check">
+                    <input type="checkbox" checked={on} onChange={() => setForm({
+                      ...form,
+                      refs: on ? form.refs.filter((r) => r.toLowerCase() !== c.key.toLowerCase() && !c.aliases.map((a) => a.toLowerCase()).includes(r.toLowerCase())) : [...form.refs, c.key],
+                    })} /> {c.key}
+                  </label>
+                );
+              })}
+            </div>
+            <label className="check"><input type="checkbox" checked={form.animate} onChange={(e) => setForm({ ...form, animate: e.target.checked })} /> Animate this shot</label>
+            {form.animate && (<><label>Motion prompt</label>
+              <textarea rows={2} value={form.motion_prompt} onChange={(e) => setForm({ ...form, motion_prompt: e.target.value })} /></>)}
+            <label className="check"><input type="checkbox" checked={form.memory} onChange={(e) => setForm({ ...form, memory: e.target.checked })} /> Flashback filter</label>
+            <label>Text on screen</label>
+            <input value={form.overlay_text} onChange={(e) => setForm({ ...form, overlay_text: e.target.value })} />
+            <button className="primary" onClick={save}>Save shot</button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function RendersTab({ ep, notify, refreshJobs, reload }: { ep: Episode; notify: (e: unknown) => void; refreshJobs: () => void; reload: () => void }) {
+  return (
+    <div className="stack">
+      <h2>Finished videos</h2>
+      {ep.renders.length === 0 && <p className="muted">Nothing yet. Use “Make everything” above.</p>}
+      <div className="renders">
+        {ep.renders.map((r) => (
+          <div key={r.id} className="card render">
+            <video src={r.url} controls preload="metadata" className={r.meta.format === "9:16" ? "portrait" : ""} />
+            <div>
+              <b>{r.meta.format === "9:16" ? `Short: ${r.meta.title ?? ""}` : `Episode, shots ${r.meta.shots?.[0]}–${r.meta.shots?.[1]}`}</b>
+              <div className="muted">{r.meta.duration}s · {new Date(r.created_at).toLocaleString()}</div>
+              <div className="row gap">
+                <a href={r.url} download>⬇ Video</a>
+                {r.meta.srt && <a href={`/files/${r.meta.srt}`} download>⬇ Subtitles (.srt)</a>}
+              </div>
+              {r.meta.format !== "9:16" && r.meta.chapters?.length > 0 && (
+                <details><summary>YouTube chapters</summary><pre>{r.meta.chapters.join("\n")}</pre></details>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+      <h2>Shorts (9:16)</h2>
+      {ep.shorts.map((s) => <ShortRow key={s.id} s={s} notify={notify} refreshJobs={refreshJobs} />)}
+      <button onClick={() => api.post(`/episodes/${ep.id}/shorts`, { title: "New Short", shot_numbers: [] }).then(reload).catch(notify)}>+ New Short</button>
+    </div>
+  );
+}
+
+function ShortRow({ s, notify, refreshJobs }: { s: Short; notify: (e: unknown) => void; refreshJobs: () => void }) {
+  const [title, setTitle] = useState(s.title);
+  const [shots, setShots] = useState(s.shot_numbers.join(", "));
+  const [end, setEnd] = useState(s.end_text);
+  const nums = shots.split(/[ ,]+/).filter(Boolean).map(Number).filter((n) => !isNaN(n));
+  return (
+    <div className="card row gap wrap">
+      <input value={title} onChange={(e) => setTitle(e.target.value)} style={{ minWidth: 200 }} />
+      <label>Shots <input value={shots} onChange={(e) => setShots(e.target.value)} style={{ width: 200 }} /></label>
+      <label>End text <input value={end} onChange={(e) => setEnd(e.target.value)} style={{ minWidth: 260 }} /></label>
+      <button onClick={async () => {
+        try {
+          await api.patch(`/shorts/${s.id}`, { title, shot_numbers: nums, end_text: end });
+          await api.post(`/shorts/${s.id}/render`);
+          refreshJobs();
+        } catch (e) { notify(e); }
+      }}>▶ Make Short</button>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Settings
+// ---------------------------------------------------------------------------
+function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
+  const [info, setInfo] = useState<SystemInfo | null>(null);
+  const [backend, setBackend] = useState("mock");
+  const [urls, setUrls] = useState("");
+  const [checking, setChecking] = useState(false);
+  const load = useCallback(async () => {
+    setChecking(true);
+    try {
+      const i = await api.get<SystemInfo>("/system");
+      setInfo(i); setBackend(i.gen_backend); setUrls(i.comfyui_urls);
+    } catch (e) { notify(e); } finally { setChecking(false); }
+  }, [notify]);
+  useEffect(() => { load(); }, [load]);
+  const save = () => api.put("/system/settings", { gen_backend: backend, comfyui_urls: urls }).then(load).catch(notify);
+  return (
+    <div className="page">
+      <h1>Settings</h1>
+      <div className="card stack">
+        <label>Where pictures and clips are made</label>
+        <label className="check"><input type="radio" checked={backend === "comfyui"} onChange={() => setBackend("comfyui")} /> GPU with ComfyUI (real AI pictures)</label>
+        <label className="check"><input type="radio" checked={backend === "mock"} onChange={() => setBackend("mock")} /> Test mode (placeholder pictures, no GPU needed)</label>
+        <label>ComfyUI address (several? separate with commas)</label>
+        <input value={urls} onChange={(e) => setUrls(e.target.value)} placeholder="http://host.docker.internal:8188" />
+        <div className="row gap"><button className="primary" onClick={save}>Save and check</button>
+          <button onClick={load} disabled={checking}>{checking ? "Checking…" : "Check again"}</button></div>
+      </div>
+      {info && (
+        <div className="card stack">
+          <h3>Status</h3>
+          <div>Picture model: <b>{info.image_workflow}</b> · Clip model: <b>{info.video_workflow}</b> · Voices: <b>{info.tts_backend}</b></div>
+          {info.gen_backend === "mock" && <div className="muted">Test mode is on: pictures are placeholders.</div>}
+          {info.servers.map((s) => (
+            <div key={s.url} className={`server ${s.online ? "ok" : "bad"}`}>
+              <b>{s.url}</b>: {s.online ? `online · ${s.gpu} · ${s.vram_gb} GB VRAM` : `offline (${s.error ?? "no answer"})`}
+              {s.missing_models.length > 0 && (
+                <div>⚠ Missing model files. Run <code>download_models.py</code> on that machine:
+                  <ul>{s.missing_models.map((m) => <li key={m.file}>{m.folder}/{m.file} ({m.size})</li>)}</ul>
+                </div>
+              )}
+              {s.online && s.missing_models.length === 0 && <div>✓ All model files found</div>}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Jobs drawer
+// ---------------------------------------------------------------------------
+function JobsDrawer({ ctx, onClose, notify }: { ctx: JobsCtx; onClose: () => void; notify: (e: unknown) => void }) {
+  return (
+    <aside className="drawer">
+      <div className="row between"><h3>Jobs</h3><button className="ghost" onClick={onClose}>✕</button></div>
+      {ctx.jobs.length === 0 && <p className="muted">No jobs yet.</p>}
+      {ctx.jobs.map((j) => (
+        <div key={j.id} className={`job ${j.status}`}>
+          <div className="row between">
+            <b>{j.type.replace(/_/g, " ")}</b>
+            <span className="muted">{j.queue} · {j.status}</span>
+          </div>
+          {j.message && <div className="muted">{j.message}</div>}
+          {(j.status === "running" || j.status === "queued") && <progress value={j.progress} max={1} />}
+          {j.error && <div className="err">{j.error}</div>}
+          {j.status === "failed" && <button onClick={() => api.post(`/jobs/${j.id}/retry`).then(ctx.refresh).catch(notify)}>Retry</button>}
+        </div>
+      ))}
+    </aside>
+  );
+}

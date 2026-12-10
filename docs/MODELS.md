@@ -1,0 +1,52 @@
+# Models and licenses
+
+Checked in December 2026. Licenses can change, so check a model's page before you switch to a new version.
+
+## Used by Anime Studio (all allow a monetized channel)
+
+| Job | Model | License | Notes |
+|---|---|---|---|
+| Pictures + character consistency | **FLUX.2 [klein] 4B** (FP8) | Apache 2.0 | Text-to-image and multi-reference editing in one model; about 8 GB of VRAM |
+| Text encoder for pictures | Qwen3 4B | Apache 2.0 | |
+| Clips (image to video) | **Wan 2.2 TI2V 5B** | Apache 2.0 | 720p, 24 fps, 5 s; runs on 8 GB with offloading, 12 GB+ is comfortable |
+| Text encoder for clips | UMT5-XXL (FP8) | Apache 2.0 | |
+| Voices | **Kokoro 82M** | Apache 2.0 | Runs on the CPU; 27 English voices |
+| Subtitle timing | **faster-whisper** with Whisper `base.en` | MIT | Runs on the CPU |
+| Editing | FFmpeg | LGPL/GPL | Used as a program; no effect on your videos |
+| GPU server | ComfyUI | GPL-3.0 | Used as a separate program; no effect on your videos |
+| Subtitle font | Poppins ExtraBold | SIL Open Font License | |
+
+## Flagged: not used, because the license does not fit (or only fits with conditions)
+
+| Model | Why it is flagged |
+|---|---|
+| FLUX.2 [dev], FLUX.2 [klein] **9B** | FLUX Non-Commercial License: the weights may not be used commercially |
+| FLUX 3 Image Klein | FLUX Kommunity License: free only under 5M USD yearly revenue. Fine for you today, but not open source |
+| Qwen-Image 2.1 | Qwen Research License: research only |
+| LTX-2.5 | Free only under 10M USD yearly revenue; not open source |
+| HunyuanVideo 1.5, HunyuanImage 3.0 | License does not apply in the EU, UK or South Korea |
+| MiniMax H3 | License excludes the US, EU, UK and South Korea |
+| XTTS-v2 (Coqui) | Coqui Public Model License: non-commercial |
+| F5-TTS (official weights) | CC BY-NC: non-commercial |
+
+## Good open alternatives (also Apache 2.0)
+
+- **Qwen-Image-Edit-2511**: stronger multi-character editing (up to 3 references), needs about 20 GB+ VRAM.
+  Use it as a custom workflow.
+- **Z-Image-Turbo**: fast text-to-image, but no reference pictures, so weaker for consistent characters.
+- **Wan 2.2 I2V A14B**: higher quality clips, needs much more VRAM and time.
+- **Chatterbox** (MIT): voice cloning and emotion control, if you want custom voices later.
+
+## YouTube
+
+Monetization also depends on YouTube's own rules, not only on licenses: mark AI visuals as **Altered content: Yes**
+when you upload, and keep each episode an original story with your own script and editing, so it is not treated as
+mass-produced or repetitive content.
+
+## Sources
+
+- Image models and licenses: https://vdf.ai/blog/best-local-image-generation-models/ (October 2026)
+- Video models and licenses: https://vdf.ai/blog/best-local-video-generation-models/ (November 2026)
+- FLUX 3 Klein, Qwen-Image-Edit-2511: https://www.ainvfx.com/blog/open-image-models-in-comfyui-flux-3-image-klein-moss-image-and-more/
+- Official ComfyUI workflow templates: https://github.com/Comfy-Org/workflow_templates
+- Colab rules: https://research.google.com/colaboratory/faq.html

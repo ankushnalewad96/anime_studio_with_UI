@@ -1,0 +1,268 @@
+"""Edit everything together with FFmpeg: the 16:9 episode and the 9:16 Shorts.
+
+For every shot:
+  * its voice lines are placed one after another (the shot lasts as long as its lines)
+  * animated shots play their clip, then hold on the B picture if the voice is longer
+  * still shots show picture A then picture B with a slow zoom (2 pictures per shot)
+  * flashback shots get a warm faded filter
+Then big subtitles, title cards and optional background music are added.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import subprocess
+import tempfile
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+import soundfile as sf
+
+from .. import storage
+from ..config import get_settings
+from ..models import Asset, Episode, Line, Shot
+from .backends import mock
+from .subtitles import Cue, line_cues, write_ass, write_srt
+from .voice import SAMPLE_RATE
+
+log = logging.getLogger(__name__)
+
+LEAD = 0.2  # silence before the first line of a shot
+GAP = 0.3  # silence between lines in one shot
+TAIL = 0.35  # silence after the last line of a shot
+MEMORY_FILTER = "colorbalance=rs=0.08:gs=0.03:bs=-0.08,eq=saturation=0.72:contrast=0.92:brightness=0.03,vignette=PI/5"
+FONTS_DIR = Path(__file__).resolve().parents[2] / "fonts"
+
+
+@dataclass
+class Placed:
+    shot: Shot
+    start: float
+    duration: float
+    lines: list[tuple[Line, float]] = field(default_factory=list)  # (line, start time)
+
+
+def _ff(args: list[str]) -> None:
+    cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", *args]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(f"FFmpeg failed: {r.stderr[-1500:]}")
+
+
+def media_duration(path: Path) -> float:
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "json", str(path)],
+                       capture_output=True, text=True, check=True)
+    return float(json.loads(r.stdout)["format"]["duration"])
+
+
+def plan_timeline(shots: list[Shot], lines: list[Line]) -> list[Placed]:
+    by_shot: dict[int, list[Line]] = {}
+    for ln in lines:
+        by_shot.setdefault(ln.shot_number, []).append(ln)
+    t = 0.0
+    placed: list[Placed] = []
+    for shot in shots:
+        voiced = [ln for ln in sorted(by_shot.get(shot.number, []), key=lambda x: x.order)
+                  if ln.kind == "voice" and ln.audio_asset_id and ln.duration > 0]
+        p = Placed(shot, t, 0.0)
+        cur = LEAD if voiced else 0.0
+        for i, ln in enumerate(voiced):
+            p.lines.append((ln, t + cur))
+            cur += ln.duration + (GAP if i < len(voiced) - 1 else 0)
+        dur = cur + TAIL if voiced else 0.0
+        has_sfx = any(ln.kind == "sfx" for ln in by_shot.get(shot.number, []))
+        default = 1.5 if has_sfx else 2.5
+        p.duration = round(max(dur, shot.min_duration or 0.0, default if not voiced else 0.0), 3)
+        placed.append(p)
+        t += p.duration
+    return placed
+
+
+def build_audio(placed: list[Placed], out: Path, db) -> float:
+    total = sum(p.duration for p in placed)
+    mix = np.zeros(int(total * SAMPLE_RATE) + SAMPLE_RATE, dtype=np.float32)
+    for p in placed:
+        for ln, start in p.lines:
+            a = db.get(Asset, ln.audio_asset_id)
+            data, sr = sf.read(storage.abs_path(a.path), dtype="float32", always_2d=False)
+            if data.ndim > 1:
+                data = data.mean(axis=1)
+            if sr != SAMPLE_RATE:  # simple resample
+                idx = np.linspace(0, len(data) - 1, int(len(data) * SAMPLE_RATE / sr))
+                data = np.interp(idx, np.arange(len(data)), data).astype(np.float32)
+            i = int(start * SAMPLE_RATE)
+            mix[i:i + len(data)] += data[: len(mix) - i]
+    mix = np.clip(mix[: int(total * SAMPLE_RATE)], -1, 1)
+    sf.write(out, mix, SAMPLE_RATE)
+    return total
+
+
+def build_cues(placed: list[Placed]) -> list[Cue]:
+    cues: list[Cue] = []
+    for p in placed:
+        for ln, start in p.lines:
+            cues.extend(line_cues(ln.text, start, ln.duration, ln.words or None))
+        if p.shot.overlay_text:
+            style = "Title" if not p.lines else "Top"
+            cues.append(Cue(p.start + 0.1, p.start + p.duration - 0.1, p.shot.overlay_text, style))
+    return cues
+
+
+def _visuals(db, shot: Shot, all_shots: dict[int, Shot]) -> tuple[list[Path], Path | None]:
+    src = all_shots.get(shot.reuse_of, shot) if shot.reuse_of else shot
+    images = [storage.abs_path(db.get(Asset, i).path) for i in (src.selected_images or []) if db.get(Asset, i)]
+    clip = None
+    vid_id = shot.video_asset_id or (src.video_asset_id if shot.reuse_of else None)
+    if vid_id and db.get(Asset, vid_id):
+        clip = storage.abs_path(db.get(Asset, vid_id).path)
+    return images, clip
+
+
+def _still_segment(img: Path, dur: float, out: Path, W: int, H: int, fps: int, zoom_in: bool, extra: str) -> None:
+    frames = max(1, int(round(dur * fps)))
+    z = "min(1+0.10*on/{f},1.10)" if zoom_in else "max(1.10-0.10*on/{f},1.0)"
+    z = z.format(f=frames)
+    vf = (f"scale={W * 2}:{H * 2}:force_original_aspect_ratio=increase,crop={W * 2}:{H * 2},"
+          f"zoompan=z='{z}':d={frames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={W}x{H}:fps={fps},"
+          f"setsar=1{extra},format=yuv420p")
+    _ff(["-i", str(img), "-vf", vf, "-frames:v", str(frames), "-r", str(fps), "-c:v", "libx264",
+         "-preset", "veryfast", "-crf", "18", "-an", str(out)])
+
+
+def _clip_segment(clip: Path, dur: float, out: Path, W: int, H: int, fps: int, extra: str) -> None:
+    vf = (f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1,fps={fps}{extra},"
+          "format=yuv420p")
+    _ff(["-i", str(clip), "-t", f"{dur:.3f}", "-vf", vf, "-r", str(fps), "-c:v", "libx264",
+         "-preset", "veryfast", "-crf", "18", "-an", str(out)])
+
+
+def render_segments(db, placed: list[Placed], all_shots: dict[int, Shot], work: Path, W: int, H: int, fps: int,
+                    progress=None) -> list[Path]:
+    segs: list[Path] = []
+    for n, p in enumerate(placed):
+        shot = p.shot
+        extra = "," + MEMORY_FILTER if shot.memory else ""
+        images, clip = _visuals(db, shot, all_shots)
+        if not images and not clip:
+            ph = work / f"placeholder_{shot.number}.png"
+            mock.mock_image(shot.prompt or shot.quote, [], W, H, ph, label=f"Shot {shot.number} (no picture yet)")
+            images = [ph]
+        parts: list[tuple[str, Path, float]] = []
+        remaining = p.duration
+        if clip and shot.animate:
+            clip_len = media_duration(clip)
+            use = min(clip_len, remaining)
+            parts.append(("clip", clip, use))
+            remaining -= use
+            if remaining > 0.05:
+                parts.append(("still", images[-1] if images else clip, remaining))
+        else:
+            pics = images[:2] if remaining >= 3.5 else images[:1]
+            for i, img in enumerate(pics):
+                d = remaining / len(pics)
+                parts.append(("still", img, d))
+        for i, (kind, src, d) in enumerate(parts):
+            out = work / f"seg_{n:04d}_{i}.mp4"
+            if kind == "clip" or src.suffix.lower() == ".mp4":
+                if kind == "still":  # hold the last frame of the clip
+                    last = work / f"last_{n}.png"
+                    _ff(["-sseof", "-0.1", "-i", str(src), "-frames:v", "1", "-update", "1", str(last)])
+                    _still_segment(last, d, out, W, H, fps, True, extra)
+                else:
+                    _clip_segment(src, d, out, W, H, fps, extra)
+            else:
+                _still_segment(src, d, out, W, H, fps, (n + i) % 2 == 0, extra)
+            segs.append(out)
+        if progress:
+            progress((n + 1) / len(placed), f"Edited shot {shot.number}")
+    return segs
+
+
+def concat(segs: list[Path], out: Path) -> None:
+    lst = out.with_suffix(".txt")
+    lst.write_text("".join(f"file '{s.as_posix()}'\n" for s in segs))
+    _ff(["-f", "concat", "-safe", "0", "-i", str(lst), "-c", "copy", str(out)])
+
+
+def _sub_filter(ass: Path) -> str:
+    path = ass.as_posix().replace(":", "\\:").replace("'", "\\'")
+    fonts = FONTS_DIR.as_posix().replace(":", "\\:")
+    return f"subtitles='{path}':fontsdir='{fonts}'"
+
+
+def finalize(video: Path, audio: Path, ass: Path, out: Path, music: Path | None, total: float,
+             portrait_from_landscape: bool = False) -> None:
+    W, H = 1080, 1920
+    vchain = ""
+    if portrait_from_landscape:
+        vchain = (f"split[a][b];[a]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},"
+                  f"boxblur=24:2,eq=brightness=-0.12[bg];[b]crop=ih*1.05:ih,scale={W}:-2[fg];"
+                  f"[bg][fg]overlay=0:(H-h)/2,")
+    filters = f"[0:v]{vchain}{_sub_filter(ass)},format=yuv420p[v]"
+    inputs = ["-i", str(video), "-i", str(audio)]
+    if music:
+        inputs += ["-stream_loop", "-1", "-i", str(music)]
+        fade_start = max(0.0, total - 2)
+        filters += (f";[2:a]volume=-20dB,afade=t=in:d=1,afade=t=out:st={fade_start:.2f}:d=2[m];"
+                    f"[1:a][m]amix=inputs=2:duration=first:normalize=0[aout]")
+        amap = "[aout]"
+    else:
+        amap = "1:a"
+    _ff([*inputs, "-filter_complex", filters, "-map", "[v]", "-map", amap, "-t", f"{total:.3f}",
+         "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p",
+         "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-movflags", "+faststart", str(out)])
+
+
+def render(db, episode: Episode, shot_numbers: list[int], out_rel_folder: str, name: str,
+           portrait: bool = False, end_text: str = "", progress=None) -> dict:
+    s = get_settings()
+    all_shots = {sh.number: sh for sh in episode.shots}
+    shots = [all_shots[n] for n in shot_numbers if n in all_shots]
+    if not shots:
+        raise ValueError("No shots to render")
+    wanted = set(shot_numbers)
+    lines = [ln for ln in episode.lines if ln.shot_number in wanted]
+    missing_voice = [ln.shot_number for ln in lines if ln.kind == "voice" and not ln.audio_asset_id]
+    if missing_voice:
+        raise ValueError(f"Voice is missing for shots {sorted(set(missing_voice))}. Run 'Make voices' first.")
+    placed = plan_timeline(shots, lines)
+    if portrait and end_text:
+        end_shot = all_shots.get(max(all_shots)) if all_shots else shots[-1]
+        fake = Shot(number=end_shot.number, prompt=end_shot.prompt, selected_images=end_shot.selected_images,
+                    overlay_text=end_text, min_duration=3.0)
+        start = sum(p.duration for p in placed)
+        placed.append(Placed(fake, start, 3.0))
+
+    W, H, fps = s.out_width, s.out_height, s.out_fps
+    with tempfile.TemporaryDirectory(dir=s.data_dir) as tmp:
+        work = Path(tmp)
+        segs = render_segments(db, placed, all_shots, work, W, H, fps,
+                               progress=(lambda f, m: progress(0.05 + 0.75 * f, m)) if progress else None)
+        video = work / "video.mp4"
+        concat(segs, video)
+        audio = work / "voice.wav"
+        total = build_audio(placed, audio, db)
+        cues = build_cues(placed)
+        ass = work / "subs.ass"
+        if portrait:
+            write_ass(cues, ass, 1080, 1920)
+        else:
+            write_ass(cues, ass, W, H)
+        music = None
+        if episode.music_asset_id and db.get(Asset, episode.music_asset_id):
+            music = storage.abs_path(db.get(Asset, episode.music_asset_id).path)
+        if progress:
+            progress(0.85, "Adding voice, music and subtitles")
+        rel, out = storage.new_path(out_rel_folder, ".mp4", name)
+        finalize(video, audio, ass, out, music, total, portrait_from_landscape=portrait)
+        srt_rel, srt = storage.new_path(out_rel_folder, ".srt", name)
+        write_srt(cues, srt)
+    chapters = []
+    last_scene = None
+    for p in placed:
+        if p.shot.scene_number != last_scene and p.shot.scene_title:
+            m, sec = divmod(int(p.start), 60)
+            chapters.append(f"{m}:{sec:02d} {p.shot.scene_title}")
+            last_scene = p.shot.scene_number
+    return {"video": rel, "srt": srt_rel, "duration": round(total, 2), "chapters": chapters}

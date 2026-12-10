@@ -1,0 +1,159 @@
+"""Small client for the ComfyUI HTTP API.
+
+ComfyUI is the "GPU worker": it can run on your own NVIDIA PC, on a rented GPU
+(RunPod, Vast.ai...) or on a free notebook GPU (Colab, Kaggle) behind a tunnel.
+We only talk to it over HTTP, so the rest of the app never needs a GPU.
+"""
+from __future__ import annotations
+
+import itertools
+import time
+import uuid
+from pathlib import Path
+
+import requests
+
+from ...config import get_settings
+
+
+class ComfyError(RuntimeError):
+    pass
+
+
+_rr = itertools.count()
+
+
+def _headers() -> dict[str, str]:
+    h = get_settings().comfyui_auth_header
+    if h and ":" in h:
+        k, v = h.split(":", 1)
+        return {k.strip(): v.strip()}
+    return {}
+
+
+def pick_server() -> str:
+    """Pick the ComfyUI server with the shortest queue (falls back to round robin)."""
+    urls = get_settings().comfyui_url_list
+    if not urls:
+        raise ComfyError("No ComfyUI server set. Put its address in COMFYUI_URLS.")
+    best, best_len = None, None
+    for u in urls:
+        try:
+            q = requests.get(f"{u}/queue", headers=_headers(), timeout=5).json()
+            n = len(q.get("queue_running", [])) + len(q.get("queue_pending", []))
+            if best_len is None or n < best_len:
+                best, best_len = u, n
+        except Exception:
+            continue
+    if best is None:
+        raise ComfyError(f"Cannot reach any ComfyUI server: {', '.join(urls)}")
+    return best
+
+
+class ComfyClient:
+    def __init__(self, base_url: str | None = None):
+        self.base = (base_url or pick_server()).rstrip("/")
+        self.client_id = uuid.uuid4().hex
+
+    # -- health ---------------------------------------------------------
+    def system_stats(self) -> dict:
+        return requests.get(f"{self.base}/system_stats", headers=_headers(), timeout=10).json()
+
+    def model_files(self, node: str, field: str) -> list[str]:
+        info = requests.get(f"{self.base}/object_info/{node}", headers=_headers(), timeout=20).json()
+        try:
+            opts = info[node]["input"]["required"][field][0]
+            return list(opts) if isinstance(opts, list) else []
+        except (KeyError, IndexError, TypeError):
+            return []
+
+    # -- run --------------------------------------------------------------
+    def upload_image(self, path: Path) -> str:
+        with open(path, "rb") as f:
+            r = requests.post(
+                f"{self.base}/upload/image",
+                files={"image": (f"{uuid.uuid4().hex[:8]}_{path.name}", f, "image/png")},
+                data={"overwrite": "true", "type": "input"},
+                headers=_headers(),
+                timeout=120,
+            )
+        if r.status_code != 200:
+            raise ComfyError(f"Upload failed: {r.status_code} {r.text[:300]}")
+        j = r.json()
+        return f"{j['subfolder']}/{j['name']}" if j.get("subfolder") else j["name"]
+
+    def queue(self, graph: dict) -> str:
+        r = requests.post(
+            f"{self.base}/prompt",
+            json={"prompt": graph, "client_id": self.client_id},
+            headers=_headers(),
+            timeout=60,
+        )
+        if r.status_code != 200:
+            raise ComfyError(_explain_error(r))
+        return r.json()["prompt_id"]
+
+    def wait(self, prompt_id: str, timeout_s: int | None = None, on_tick=None) -> dict:
+        timeout_s = timeout_s or get_settings().comfyui_timeout_s
+        start = time.time()
+        while time.time() - start < timeout_s:
+            r = requests.get(f"{self.base}/history/{prompt_id}", headers=_headers(), timeout=30)
+            if r.status_code == 200 and prompt_id in (h := r.json()):
+                entry = h[prompt_id]
+                status = entry.get("status", {})
+                if status.get("status_str") == "error":
+                    msgs = [m for m in status.get("messages", []) if m[0] == "execution_error"]
+                    detail = msgs[0][1].get("exception_message", "") if msgs else ""
+                    raise ComfyError(f"ComfyUI failed: {detail}".strip())
+                if status.get("completed", True):
+                    return entry.get("outputs", {})
+            if on_tick:
+                on_tick(time.time() - start)
+            time.sleep(2)
+        raise ComfyError(f"ComfyUI did not finish within {timeout_s} s")
+
+    def download_outputs(self, outputs: dict, node_id: str | None = None) -> list[tuple[str, bytes]]:
+        files: list[tuple[str, bytes]] = []
+        for nid, out in outputs.items():
+            if node_id and nid != node_id:
+                continue
+            for key in ("images", "videos", "gifs", "video"):
+                for item in out.get(key, []) or []:
+                    if not isinstance(item, dict) or "filename" not in item:
+                        continue
+                    r = requests.get(
+                        f"{self.base}/view",
+                        params={
+                            "filename": item["filename"],
+                            "subfolder": item.get("subfolder", ""),
+                            "type": item.get("type", "output"),
+                        },
+                        headers=_headers(),
+                        timeout=600,
+                    )
+                    r.raise_for_status()
+                    files.append((item["filename"], r.content))
+        return files
+
+    def run(self, graph: dict, output_node: str, on_tick=None) -> list[tuple[str, bytes]]:
+        pid = self.queue(graph)
+        outputs = self.wait(pid, on_tick=on_tick)
+        files = self.download_outputs(outputs, output_node)
+        if not files:
+            raise ComfyError("ComfyUI finished but returned no files")
+        return files
+
+
+def _explain_error(r: requests.Response) -> str:
+    try:
+        j = r.json()
+    except Exception:
+        return f"ComfyUI rejected the job: HTTP {r.status_code} {r.text[:300]}"
+    parts = [j.get("error", {}).get("message", "")]
+    for nid, ne in (j.get("node_errors") or {}).items():
+        for e in ne.get("errors", []):
+            parts.append(f"node {nid} ({ne.get('class_type')}): {e.get('message')} {e.get('details', '')}")
+    text = "; ".join(p for p in parts if p)
+    if "not in list" in text or "value_not_in_list" in text:
+        text += " — a model file is probably missing on the ComfyUI server. Run comfyui/download_models.sh there."
+    return "ComfyUI rejected the job: " + text

@@ -1,0 +1,81 @@
+"""Turn database rows into JSON for the web UI."""
+from sqlalchemy.orm import Session
+
+from . import storage
+from .models import Asset, Character, Episode, Job, Line, Project, Short, Shot, Speaker
+
+
+def asset(a: Asset | None) -> dict | None:
+    if a is None:
+        return None
+    return {"id": a.id, "kind": a.kind, "url": storage.url(a.path), "meta": a.meta or {},
+            "created_at": a.created_at.isoformat() if a.created_at else None}
+
+
+def _asset_url(db: Session, aid: int | None) -> str | None:
+    if not aid:
+        return None
+    a = db.get(Asset, aid)
+    return storage.url(a.path) if a else None
+
+
+def character(db: Session, c: Character) -> dict:
+    return {"id": c.id, "key": c.key, "name": c.name, "description": c.description, "aliases": c.aliases or [],
+            "master_asset_id": c.master_asset_id, "master_url": _asset_url(db, c.master_asset_id)}
+
+
+def speaker(s: Speaker) -> dict:
+    return {"id": s.id, "name": s.name, "voice": s.voice, "speed": s.speed}
+
+
+def project(db: Session, p: Project, full: bool = True) -> dict:
+    d = {"id": p.id, "name": p.name, "style_suffix": p.style_suffix, "video_style": p.video_style}
+    if full:
+        d["characters"] = [character(db, c) for c in p.characters]
+        d["speakers"] = [speaker(s) for s in p.speakers]
+        d["episodes"] = [{"id": e.id, "number": e.number, "title": e.title, "shots": len(e.shots)} for e in p.episodes]
+    return d
+
+
+def shot(db: Session, s: Shot) -> dict:
+    return {
+        "id": s.id, "number": s.number, "scene_number": s.scene_number, "scene_title": s.scene_title,
+        "quote": s.quote, "prompt": s.prompt, "refs": s.refs or [], "animate": s.animate,
+        "motion_prompt": s.motion_prompt, "memory": s.memory, "overlay_text": s.overlay_text,
+        "reuse_of": s.reuse_of, "min_duration": s.min_duration, "notes": s.notes,
+        "selected_images": s.selected_images or [],
+        "selected_urls": [_asset_url(db, i) for i in (s.selected_images or [])],
+        "video_asset_id": s.video_asset_id, "video_url": _asset_url(db, s.video_asset_id),
+    }
+
+
+def line(db: Session, ln: Line) -> dict:
+    return {"id": ln.id, "shot_number": ln.shot_number, "order": ln.order, "speaker": ln.speaker,
+            "kind": ln.kind, "text": ln.text, "duration": ln.duration,
+            "audio_url": _asset_url(db, ln.audio_asset_id)}
+
+
+def short(s: Short) -> dict:
+    return {"id": s.id, "title": s.title, "shot_numbers": s.shot_numbers or [], "end_text": s.end_text}
+
+
+def episode(db: Session, e: Episode) -> dict:
+    renders = (db.query(Asset).filter(Asset.kind == "render", Asset.project_id == e.project_id)
+               .order_by(Asset.id.desc()).all())
+    renders = [asset(r) for r in renders if (r.meta or {}).get("episode_id") == e.id]
+    return {
+        "id": e.id, "project_id": e.project_id, "number": e.number, "title": e.title,
+        "music_url": _asset_url(db, e.music_asset_id),
+        "shots": [shot(db, s) for s in e.shots],
+        "lines": [line(db, ln) for ln in e.lines],
+        "shorts": [short(s) for s in e.shorts],
+        "renders": renders,
+    }
+
+
+def job(j: Job) -> dict:
+    return {"id": j.id, "type": j.type, "queue": j.queue, "status": j.status, "progress": j.progress,
+            "message": j.message, "error": j.error, "params": j.params, "result": j.result,
+            "episode_id": j.episode_id, "shot_id": j.shot_id,
+            "created_at": j.created_at.isoformat() if j.created_at else None,
+            "updated_at": j.updated_at.isoformat() if j.updated_at else None}

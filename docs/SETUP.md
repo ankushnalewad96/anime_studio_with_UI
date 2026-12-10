@@ -1,0 +1,185 @@
+# Setup guide (Windows)
+
+This guide gets Anime Studio running on your Windows PC. Do Part 1 first. It needs no graphics card and shows
+you the whole app working with placeholder pictures. Then pick **one** option in Part 2 to make real pictures.
+
+---
+
+## Part 1: Run the app (about 20 minutes)
+
+### 1. Install Docker Desktop
+
+1. Go to https://www.docker.com/products/docker-desktop/ and click **Download for Windows**.
+2. Run the installer. Keep **Use WSL 2** ticked.
+3. Restart your PC when it asks.
+4. Open **Docker Desktop** from the Start menu and wait until it says **Engine running** (bottom left).
+
+### 2. Download Anime Studio
+
+1. Open https://github.com/ankushnalewad96/anime_studio_with_UI
+2. Click the green **Code** button, then **Download ZIP**.
+3. Right-click the ZIP, choose **Extract All**, and extract it to `C:\anime_studio`.
+
+(If you use GitHub Desktop, you can **Clone** the repo instead. Then you can update later with one click.)
+
+### 3. Start it
+
+1. Open the `C:\anime_studio` folder. Find the file `.env.example`.
+2. Copy it and rename the copy to `.env` (exactly that, with the dot).
+   If Windows hides file extensions: in File Explorer click **View**, then **Show**, then tick **File name extensions**.
+3. Click the folder's address bar, type `powershell`, and press Enter. A blue window opens in that folder.
+4. Type this and press Enter:
+
+   ```
+   docker compose up -d --build
+   ```
+
+   The first time takes 10 to 20 minutes (it downloads everything). Later starts take seconds.
+5. Open http://localhost:3000 in your browser.
+
+### 4. Try the whole pipeline (test mode)
+
+1. Click **My Second First Year**.
+2. Under **1 · Characters**, click **Generate** on Yuto at 18, Yuto at 30, Ayane, Mio and Shun.
+   In test mode these are coloured placeholder cards.
+3. Under **3 · Episodes**, click **Episode 1**.
+4. In **Make shots**, keep `1` to `8` and click **▶ Make everything**.
+5. Click **Jobs** (top right) to watch progress. When it's done, open **Videos & Shorts** and play your video.
+
+The voices are real (Kokoro) even in test mode. The first voice job downloads the voice model, so it takes a
+minute longer.
+
+**Stop the app:** `docker compose down` · **Start again:** `docker compose up -d`
+Your work is kept in Docker volumes, so stopping does not delete anything.
+
+---
+
+## Part 2: Make real pictures and clips (pick one)
+
+All options use **ComfyUI**, a free program that runs the picture and video models on a graphics card (GPU).
+Anime Studio sends it jobs over the network.
+
+**What GPU do I need?** An NVIDIA card. To check yours: press `Ctrl + Shift + Esc`, click **Performance**, then **GPU**.
+- 8 GB of VRAM: pictures work well. Clips work but are slow; use the low settings at the end of this guide.
+- 12 to 16 GB: pictures and clips both work.
+- 24 GB or more: fast.
+- No NVIDIA card (AMD, Intel, or a laptop without a GPU): use **Option C** (rented GPU).
+
+### Option A: ComfyUI Desktop on your own PC (easiest if you have an NVIDIA card)
+
+1. Download ComfyUI Desktop from https://www.comfy.org/download and install it. Choose **NVIDIA** when asked.
+2. Note the folder it asks you to pick for models and files (for example `C:\Users\You\Documents\ComfyUI`).
+3. Download the model files. In PowerShell (in your `C:\anime_studio` folder):
+
+   ```
+   python comfyui\download_models.py --comfy-dir "C:\Users\You\Documents\ComfyUI"
+   ```
+
+   This downloads about 30 GB. If `python` is not found, install Python from https://www.python.org/downloads/
+   (tick **Add python.exe to PATH**), or download the six files by hand from the table at the end of this guide.
+4. In ComfyUI Desktop open **Settings** → **Server-Config**. Set **Host** to `0.0.0.0` and note the **Port**
+   (Desktop uses `8000`; the portable version uses `8188`). Restart ComfyUI.
+5. In Anime Studio open **Settings**, choose **GPU with ComfyUI**, and enter
+   `http://host.docker.internal:8000` (use your port). Click **Save and check**.
+   It should say **online** and **All model files found**.
+
+### Option B: ComfyUI inside Docker (NVIDIA card, no extra programs)
+
+1. Update your NVIDIA driver from https://www.nvidia.com/Download/index.aspx
+2. In your `.env` file, change these two lines:
+
+   ```
+   GEN_BACKEND=comfyui
+   COMFYUI_URLS=http://comfyui:8188
+   ```
+
+3. Start everything with the GPU part included:
+
+   ```
+   docker compose --profile gpu up -d --build
+   ```
+
+   The first start downloads about 30 GB of models. Watch it with `docker compose logs -f comfyui`.
+4. Open **Settings** in Anime Studio and click **Check again** until it says **online**.
+
+### Option C: Rented GPU (no NVIDIA card needed)
+
+You pay per hour only while the machine is on. RunPod is used here as an example; Vast.ai and others work the same way.
+Check the current price on their site before you start.
+
+1. Make an account at https://www.runpod.io and add a little credit.
+2. Click **Deploy** and pick a GPU with **24 GB** (for example an RTX 4090 or RTX 3090).
+3. For the template, pick a **ComfyUI** template. Click **Deploy**.
+4. When it is running, click **Connect** → **Jupyter Lab**. Drag `comfyui\download_models.py` from your PC
+   into the file list, then open **Terminal** and run:
+
+   ```
+   python download_models.py --comfy-dir /workspace/ComfyUI
+   ```
+
+   (If your template keeps ComfyUI in another folder, use that folder.) Restart the pod's ComfyUI after the download.
+5. Click **Connect** again and copy the address for **port 8188**. It looks like
+   `https://abc123xyz-8188.proxy.runpod.net`.
+6. In Anime Studio **Settings**, choose **GPU with ComfyUI**, paste the address, and click **Save and check**.
+7. **Stop the pod** when you finish, or it keeps charging.
+
+Anyone who knows that address can use your ComfyUI, so don't share it, and stop the pod when you're done.
+
+> **Google Colab:** the free tier does not allow running a web server like ComfyUI that another app connects to.
+> It is allowed with paid Colab compute units; run `comfyui/setup_remote_gpu.sh` there.
+
+---
+
+## Part 3: Making Episode 1
+
+1. **Characters:** upload your Gemini master pictures (`Y18_master.png` and so on) with **Upload**, or click **Generate**
+   and pick the best one under **Edit**. Every shot uses these, so take time to get them right.
+2. **Voices:** pick a voice for each speaker and click **▶ Preview**. Yuto narrates almost everything, so choose his first.
+3. **Shots:** click **▶ Make everything** for shots 1 to 8 first. Check the pictures. For any bad one, click
+   **New pictures**, then **Edit**, and click the 2 you like best. **Edit** also lets you fix the prompt.
+   You can **Upload** your own picture or clip for any shot.
+4. When a group of shots looks good, do the next group (9 to 21, then 22 to 32 ...).
+5. **Music:** click **Add music** and choose a track from YouTube's Audio Library. It plays quietly under the voice.
+6. **Final video:** set `1` to `82` and click **Edit video**. Download it from **Videos & Shorts**,
+   along with the `.srt` subtitle file and the chapter list for your description.
+7. **Shorts:** the 3 Shorts from the pack are on the **Videos & Shorts** tab. Click **▶ Make Short**.
+
+**On YouTube:** set **Altered content** to **Yes** when you upload, because the visuals are AI-made.
+
+---
+
+## Settings you can change (in `.env`)
+
+| Setting | What it does |
+|---|---|
+| `GEN_BACKEND` | `mock` = test mode, `comfyui` = real pictures |
+| `COMFYUI_URLS` | ComfyUI address. Several GPUs? Separate addresses with commas. |
+| `IMAGE_WIDTH`, `IMAGE_HEIGHT` | Picture size (default 1536 × 864) |
+| `VIDEO_WIDTH`, `VIDEO_HEIGHT`, `VIDEO_FRAMES` | Clip size and length. **Low VRAM:** `832`, `480`, `81` |
+| `VIDEO_STEPS` | Fewer steps = faster clips, lower quality (default 20) |
+
+After changing `.env`, run `docker compose up -d` again.
+
+## Model files (if you download by hand)
+
+Put each file in the `models` sub-folder shown, inside your ComfyUI folder.
+
+| Folder | File | Size |
+|---|---|---|
+| `models/diffusion_models` | [flux-2-klein-4b-fp8.safetensors](https://huggingface.co/black-forest-labs/FLUX.2-klein-4b-fp8/resolve/main/flux-2-klein-4b-fp8.safetensors) | 3.8 GB |
+| `models/text_encoders` | [qwen_3_4b.safetensors](https://huggingface.co/Comfy-Org/z_image_turbo/resolve/main/split_files/text_encoders/qwen_3_4b.safetensors) | 7.5 GB |
+| `models/vae` | [flux2-vae.safetensors](https://huggingface.co/Comfy-Org/flux2-dev/resolve/main/split_files/vae/flux2-vae.safetensors) | 0.3 GB |
+| `models/diffusion_models` | [wan2.2_ti2v_5B_fp16.safetensors](https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/diffusion_models/wan2.2_ti2v_5B_fp16.safetensors) | 10 GB |
+| `models/text_encoders` | [umt5_xxl_fp8_e4m3fn_scaled.safetensors](https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/main/split_files/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors) | 6.7 GB |
+| `models/vae` | [wan2.2_vae.safetensors](https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/vae/wan2.2_vae.safetensors) | 1.4 GB |
+
+## When something goes wrong
+
+- **A job failed:** open **Jobs**. The red text says why. Most errors say exactly what to do
+  (for example "needs a master picture for Ayane").
+- **Settings says offline:** check that ComfyUI is running and the address and port are right.
+  For Option A, make sure Host is `0.0.0.0`.
+- **"a model file is probably missing":** run `download_models.py` again on the GPU machine.
+- **See the logs:** `docker compose logs -f worker-gpu` (pictures and clips) or `docker compose logs -f worker-cpu`
+  (voices and editing).
+- **Out of memory on the GPU:** use the low VRAM clip settings above, or a bigger GPU.

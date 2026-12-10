@@ -1,0 +1,208 @@
+"""Picture and clip generation for shots and character masters."""
+from __future__ import annotations
+
+import random
+import re
+import subprocess
+import tempfile
+from pathlib import Path
+
+from sqlalchemy.orm import Session
+
+from .. import storage
+from ..config import get_settings
+from ..models import Asset, Character, Project, Shot
+from ..runtime import runtime_value
+from .backends import mock
+from .backends.comfyui import ComfyClient
+from .backends.workflows import fill_custom, flux2_klein_graph, load_custom, wan22_5b_graph
+
+DEFAULT_VIDEO_STYLE = (
+    "3D CGI animation, Chinese 3D donghua style, smooth natural motion, consistent character, "
+    "cinematic lighting, stable camera"
+)
+
+
+class UserFacingError(RuntimeError):
+    """An error with a plain-English message for the UI."""
+
+
+def resolve_refs(db: Session, project: Project, refs: list[str]) -> list[Character]:
+    chars = db.query(Character).filter(Character.project_id == project.id).all()
+    found: list[Character] = []
+    for r in refs:
+        rl = r.strip().lower()
+        match = next((c for c in chars if c.key.lower() == rl), None) or next(
+            (c for c in chars if rl in [a.lower() for a in (c.aliases or [])] or c.name.lower() == rl), None
+        )
+        if not match:
+            raise UserFacingError(f'No character called "{r}". Add it on the Characters page or fix the shot.')
+        if match not in found:
+            found.append(match)
+    return found
+
+
+def compose_image_prompt(project: Project, shot_prompt: str) -> str:
+    p = shot_prompt.strip()
+    style = (project.style_suffix or "").strip()
+    if style and style[:40].lower() not in p.lower():
+        p = f"{p.rstrip(', .')}, {style}"
+    return p
+
+
+def compose_video_prompt(project: Project, motion: str) -> str:
+    style = (project.video_style or "").strip() or DEFAULT_VIDEO_STYLE
+    return f"{motion.strip().rstrip('.')}. {style}"
+
+
+def _master_paths(chars: list[Character], db: Session) -> list[Path]:
+    paths = []
+    for c in chars:
+        if not c.master_asset_id:
+            continue  # characters without a picture (e.g. a hidden-face stranger) use the text only
+        a = db.get(Asset, c.master_asset_id)
+        if a:
+            paths.append(storage.abs_path(a.path))
+    return paths
+
+
+def generate_image(db: Session, project: Project, prompt: str, ref_paths: list[Path], folder: str,
+                   seed: int | None, label: str, on_tick=None) -> str:
+    """Make one picture and return its relative path."""
+    s = get_settings()
+    seed = seed if seed is not None else random.randint(1, 2**31)
+    backend = runtime_value(db, "gen_backend")
+    rel, out = storage.new_path(folder, ".png")
+    if backend == "mock":
+        mock.mock_image(prompt, ref_paths, s.image_width, s.image_height, out, label=label, seed=seed)
+        return rel
+    client = ComfyClient(_server(db))
+    names = [client.upload_image(p) for p in ref_paths]
+    wf = s.image_workflow
+    if wf.startswith("custom:"):
+        vals = {"{{PROMPT}}": prompt, "{{SEED}}": seed, "{{WIDTH}}": s.image_width, "{{HEIGHT}}": s.image_height,
+                "{{STEPS}}": s.image_steps, "{{NEGATIVE}}": ""}
+        for i in range(3):
+            vals[f"{{{{IMAGE_{i + 1}}}}}"] = names[i] if i < len(names) else (names[0] if names else "")
+        graph, out_node = fill_custom(load_custom(wf.split(":", 1)[1]), vals)
+    else:
+        graph, out_node = flux2_klein_graph(prompt, names, s.image_width, s.image_height, s.image_steps, seed)
+    files = client.run(graph, out_node, on_tick=on_tick)
+    out.write_bytes(files[0][1])
+    return rel
+
+
+def generate_clip(db: Session, project: Project, prompt: str, image: Path, folder: str,
+                  seed: int | None, on_tick=None) -> str:
+    s = get_settings()
+    seed = seed if seed is not None else random.randint(1, 2**31)
+    backend = runtime_value(db, "gen_backend")
+    rel, out = storage.new_path(folder, ".mp4")
+    if backend == "mock":
+        mock.mock_clip(image, out, s.video_frames / s.video_fps, s.video_fps, s.video_width, s.video_height)
+        return rel
+    client = ComfyClient(_server(db))
+    name = client.upload_image(image)
+    wf = s.video_workflow
+    if wf.startswith("custom:"):
+        vals = {"{{PROMPT}}": prompt, "{{SEED}}": seed, "{{WIDTH}}": s.video_width, "{{HEIGHT}}": s.video_height,
+                "{{FRAMES}}": s.video_frames, "{{FPS}}": s.video_fps, "{{STEPS}}": s.video_steps,
+                "{{IMAGE_1}}": name, "{{NEGATIVE}}": ""}
+        graph, out_node = fill_custom(load_custom(wf.split(":", 1)[1]), vals)
+    else:
+        graph, out_node = wan22_5b_graph(prompt, name, s.video_width, s.video_height, s.video_frames,
+                                         s.video_fps, s.video_steps, seed)
+    files = client.run(graph, out_node, on_tick=on_tick)
+    data = files[0][1]
+    if files[0][0].lower().endswith(".mp4"):
+        out.write_bytes(data)
+    else:  # e.g. webm/webp from a custom workflow: convert to mp4
+        with tempfile.NamedTemporaryFile(suffix=Path(files[0][0]).suffix, delete=False) as tmp:
+            tmp.write(data)
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", tmp.name, "-c:v", "libx264",
+                        "-pix_fmt", "yuv420p", str(out)], check=True)
+    return rel
+
+
+def _server(db: Session) -> str | None:
+    urls = runtime_value(db, "comfyui_urls")
+    if urls and "," not in urls:
+        return urls.strip().rstrip("/")
+    return None  # several servers: pick the least busy
+
+
+# ---------------------------------------------------------------------------
+# Shot level helpers used by the job runner
+# ---------------------------------------------------------------------------
+def shot_images(db: Session, shot: Shot, count: int = 2, seed: int | None = None, on_tick=None) -> list[int]:
+    ep = shot.episode
+    project = ep.project
+    if shot.reuse_of:
+        raise UserFacingError(f"Shot {shot.number} reuses shot {shot.reuse_of}'s pictures, so nothing to make.")
+    if not shot.prompt.strip():
+        raise UserFacingError(f"Shot {shot.number} has no prompt yet.")
+    chars = resolve_refs(db, project, shot.refs or [])
+    missing = [c.name for c in chars if not c.master_asset_id and c.key != "STRANGER"]
+    if missing:
+        raise UserFacingError(
+            f"Shot {shot.number} needs a master picture for: {', '.join(missing)}. "
+            "Upload or generate it on the Characters page first."
+        )
+    refs = _master_paths(chars, db)
+    prompt = compose_image_prompt(project, shot.prompt)
+    ids = []
+    base_seed = seed if seed is not None else random.randint(1, 2**30)
+    for i in range(count):
+        rel = generate_image(db, project, prompt, refs, f"projects/{project.id}/ep{ep.number}/shots",
+                             base_seed + i * 1000, f"Shot {shot.number} · {'ABCDEFGH'[i % 8]}", on_tick)
+        a = Asset(project_id=project.id, kind="image", path=rel, shot_id=shot.id,
+                  meta={"seed": base_seed + i * 1000, "prompt": prompt, "refs": [c.key for c in chars]})
+        db.add(a)
+        db.flush()
+        ids.append(a.id)
+    if not shot.selected_images:
+        shot.selected_images = ids[:2]
+    db.commit()
+    return ids
+
+
+def shot_clip(db: Session, shot: Shot, seed: int | None = None, on_tick=None) -> int:
+    ep = shot.episode
+    project = ep.project
+    src_shot = shot
+    if shot.reuse_of:
+        src_shot = next((s for s in ep.shots if s.number == shot.reuse_of), shot)
+    if not src_shot.selected_images:
+        raise UserFacingError(f"Shot {shot.number} has no picture yet. Make the pictures first.")
+    img = db.get(Asset, src_shot.selected_images[0])
+    if not shot.motion_prompt.strip():
+        raise UserFacingError(f"Shot {shot.number} has no motion prompt.")
+    prompt = compose_video_prompt(project, shot.motion_prompt)
+    rel = generate_clip(db, project, prompt, storage.abs_path(img.path),
+                        f"projects/{project.id}/ep{ep.number}/clips", seed, on_tick)
+    a = Asset(project_id=project.id, kind="video", path=rel, shot_id=shot.id,
+              meta={"prompt": prompt, "from_image": img.id})
+    db.add(a)
+    db.flush()
+    shot.video_asset_id = a.id
+    db.commit()
+    return a.id
+
+
+def character_master(db: Session, character: Character, seed: int | None = None, on_tick=None) -> int:
+    project = character.project
+    desc = re.sub(r"^Use (this|these) exact[^.]*[.]\s*", "", character.description.strip())
+    prompt = compose_image_prompt(
+        project,
+        f"{desc}, "
+        "full body character reference sheet, standing, front view, neutral pose, plain light grey studio background",
+    )
+    rel = generate_image(db, project, prompt, [], f"projects/{project.id}/characters", seed,
+                         f"{character.name} master", on_tick)
+    a = Asset(project_id=project.id, kind="master", path=rel, meta={"prompt": prompt, "character_id": character.id})
+    db.add(a)
+    db.flush()
+    if not character.master_asset_id:
+        character.master_asset_id = a.id
+    db.commit()
+    return a.id
