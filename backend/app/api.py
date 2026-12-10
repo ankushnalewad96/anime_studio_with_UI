@@ -420,6 +420,7 @@ class RangeIn(BaseModel):
     shot_to: int | None = None
     shot_numbers: list[int] | None = None
     redo: bool = False
+    redo_images: bool = False  # replace pictures that already exist (e.g. test-mode placeholders)
     animate: bool = True
 
 
@@ -455,7 +456,8 @@ def produce(eid: int, body: RangeIn | None = None, db: Session = Depends(get_db)
     """One click: pictures -> clips -> voices -> final video for a range of shots."""
     ep = _get(db, Episode, eid)
     return ser.job(create_job(db, "produce", {"episode_id": ep.id, "shot_numbers": _numbers(ep, body),
-                                              "animate": body.animate if body else True},
+                                              "animate": body.animate if body else True,
+                                              "redo_images": bool(body and body.redo_images)},
                               project_id=ep.project_id, episode_id=ep.id))
 
 

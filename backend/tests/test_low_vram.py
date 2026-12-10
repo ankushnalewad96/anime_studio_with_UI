@@ -31,3 +31,16 @@ def test_zoom_clip_mode_episode():
             assert j["status"] == "failed" and "zoom/pan" in j["error"]
         finally:
             c.put("/api/system/settings", json={"clip_mode": "ai", "low_vram": False})
+
+
+def test_replace_old_pictures():
+    with TestClient(app) as c:
+        p = c.post("/api/projects", json={"name": "Redo"}).json()
+        eid = c.post(f"/api/projects/{p['id']}/import", files={"file": ("p.md", PACK.read_bytes())}).json()["episode_id"]
+        for ch in c.get(f"/api/projects/{p['id']}").json()["characters"]:
+            c.post(f"/api/characters/{ch['id']}/generate-master")
+        c.post(f"/api/episodes/{eid}/produce", json={"shot_from": 5, "shot_to": 5, "animate": False})
+        before = c.get(f"/api/episodes/{eid}").json()["shots"][4]["selected_images"]
+        c.post(f"/api/episodes/{eid}/produce", json={"shot_from": 5, "shot_to": 5, "animate": False, "redo_images": True})
+        after = c.get(f"/api/episodes/{eid}").json()["shots"][4]["selected_images"]
+        assert before and after and set(before).isdisjoint(after)

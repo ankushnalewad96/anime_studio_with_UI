@@ -305,6 +305,7 @@ function EpisodePage({ id, go, notify, jobs }: { id: number; go: (s: string) => 
   const [from, setFrom] = useState(1);
   const [to, setTo] = useState(8);
   const [animate, setAnimate] = useState(true);
+  const [redoImages, setRedoImages] = useState(false);
   const [scene, setScene] = useState<number | "all">("all");
   const [cfg, setCfg] = useState<AppConfig | null>(null);
   useEffect(() => { api.get<AppConfig>("/config").then(setCfg).catch(() => {}); }, []);
@@ -358,7 +359,8 @@ function EpisodePage({ id, go, notify, jobs }: { id: number; go: (s: string) => 
         <input type="number" min={1} value={to} onChange={(e) => setTo(+e.target.value)} />
         {zoomClips ? <span className="muted">motion shots: zoom/pan effect</span> :
           <label className="check"><input type="checkbox" checked={animate} onChange={(e) => setAnimate(e.target.checked)} /> AI clips for motion shots</label>}
-        <button className="primary" onClick={() => act(`/episodes/${ep.id}/produce`, { ...range, animate })}>▶ Make everything</button>
+        <label className="check"><input type="checkbox" checked={redoImages} onChange={(e) => setRedoImages(e.target.checked)} /> replace old pictures</label>
+        <button className="primary" onClick={() => act(`/episodes/${ep.id}/produce`, { ...range, animate, redo_images: redoImages })}>▶ Make everything</button>
         <span className="muted">or step by step:</span>
         <button onClick={() => act(`/episodes/${ep.id}/voices`, range)}>Voices</button>
         <button onClick={() => act(`/episodes/${ep.id}/render`, range)}>Edit video</button>
@@ -597,7 +599,7 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
         <label className="check"><input type="radio" checked={backend === "comfyui"} onChange={() => setBackend("comfyui")} /> GPU with ComfyUI (real AI pictures)</label>
         <label className="check"><input type="radio" checked={backend === "mock"} onChange={() => setBackend("mock")} /> Test mode (placeholder pictures, no GPU needed)</label>
         <label>ComfyUI address (several? separate with commas)</label>
-        <input value={urls} onChange={(e) => setUrls(e.target.value)} placeholder="http://host.docker.internal:8000" />
+        <input value={urls} onChange={(e) => setUrls(e.target.value)} placeholder="http://host.docker.internal:8188" />
         <label className="check"><input type="checkbox" checked={lowVram} onChange={(e) => setLowVram(e.target.checked)} />
           Small GPU (6 to 8 GB): keep the text encoder in normal RAM, pictures at most 1280 × 720</label>
       </div>

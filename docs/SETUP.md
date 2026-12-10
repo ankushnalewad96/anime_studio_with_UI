@@ -81,42 +81,43 @@ With 6 GB of VRAM, this is what runs where:
 
 **Steps:**
 
-1. Do **Option A** below (ComfyUI Desktop). In step 3, download only the picture models (about 12 GB):
-
-   ```
-   python comfyui\download_models.py --comfy-dir "C:\Users\You\Documents\ComfyUI" --only image
-   ```
-
+1. Do **Option A** below. In step 4, add `--only image` to download only the picture models (about 12 GB).
 2. In Anime Studio open **Settings** and click **Use the 6 GB GPU preset**. This turns on real pictures,
    **Small GPU** and the **zoom/pan effect** for motion shots.
-3. Enter your ComfyUI address (for example `http://host.docker.internal:8000`) and click **Save and check**.
-4. Go to Episode 1 and click **▶ Make everything** for shots 1 to 8.
+3. Enter `http://host.docker.internal:8188` as the ComfyUI address and click **Save and check**.
+4. On the Characters page, click **Generate** for each character (or **Upload** your Gemini masters), so the
+   test-mode placeholders are replaced by real pictures.
+5. Go to Episode 1, tick **replace old pictures**, and click **▶ Make everything** for shots 1 to 8.
 
 **If ComfyUI runs out of memory:** close games, browsers with many tabs and other GPU programs. If it still
-fails, add `--lowvram` to ComfyUI's start options (Desktop: **Settings** → **Server-Config**), or lower the size in
+fails, add `--lowvram` after `--listen` in `run_nvidia_gpu.bat`, or lower the size in
 `.env` (`IMAGE_WIDTH=1024`, `IMAGE_HEIGHT=576`).
 
 **Want real AI clips later?** Keep pictures on your PC and rent a GPU only for clips: set up **Option C**
 (download only the clip models with `--only video`), then in **Settings** choose **AI clips** and paste the rented
 GPU's address in **GPU address for clips only**. Turn the rented GPU off when the clips are done.
 
-### Option A: ComfyUI Desktop on your own PC (easiest if you have an NVIDIA card)
+### Option A: ComfyUI on your own PC (Windows, NVIDIA)
 
-1. Download ComfyUI Desktop from https://www.comfy.org/download and install it. Choose **NVIDIA** when asked.
-2. Note the folder it asks you to pick for models and files (for example `C:\Users\You\Documents\ComfyUI`).
-3. Download the model files. In PowerShell (in your `C:\anime_studio` folder):
+We use the **portable** ComfyUI, because the app needs to talk to it over the network (the Desktop app is not made for that).
+
+1. Install 7-Zip from https://www.7-zip.org (needed to unpack ComfyUI).
+2. Open https://github.com/comfyanonymous/ComfyUI/releases. Under the newest release, open **Assets** and download the
+   file whose name starts with `ComfyUI_windows_portable_nvidia` (`.7z`).
+3. Right-click it → **7-Zip** → **Extract Here**, and move the folder to `C:\ComfyUI_windows_portable`.
+4. Download the model files. In PowerShell, in your Anime Studio folder:
 
    ```
-   python comfyui\download_models.py --comfy-dir "C:\Users\You\Documents\ComfyUI"
+   C:\ComfyUI_windows_portable\python_embeded\python.exe comfyui\download_models.py --comfy-dir C:\ComfyUI_windows_portable\ComfyUI
    ```
 
-   This downloads about 30 GB. If `python` is not found, install Python from https://www.python.org/downloads/
-   (tick **Add python.exe to PATH**), or download the six files by hand from the table at the end of this guide.
-4. In ComfyUI Desktop open **Settings** → **Server-Config**. Set **Host** to `0.0.0.0` and note the **Port**
-   (Desktop uses `8000`; the portable version uses `8188`). Restart ComfyUI.
-5. In Anime Studio open **Settings**, choose **GPU with ComfyUI**, and enter
-   `http://host.docker.internal:8000` (use your port). Click **Save and check**.
-   It should say **online** and **All model files found**.
+   Add `--only image` at the end if you only want the picture models (6 GB GPUs).
+5. Let the app reach ComfyUI: in `C:\ComfyUI_windows_portable`, right-click `run_nvidia_gpu.bat` → **Open with** → **Notepad**.
+   At the end of the line that starts with `.\python_embeded\python.exe`, add a space and `--listen`. Save and close.
+6. Double-click `run_nvidia_gpu.bat`. A black window opens. Wait until it says `To see the GUI go to`.
+   If Windows Firewall asks, click **Allow**. Keep this window open while you make pictures.
+7. In Anime Studio open **Settings**, choose **GPU with ComfyUI**, enter `http://host.docker.internal:8188`,
+   and click **Save and check**. It should say **online** and **All model files found**.
 
 ### Option B: ComfyUI inside Docker (NVIDIA card, no extra programs)
 
@@ -215,8 +216,8 @@ Put each file in the `models` sub-folder shown, inside your ComfyUI folder.
 
 - **A job failed:** open **Jobs**. The red text says why. Most errors say exactly what to do
   (for example "needs a master picture for Ayane").
-- **Settings says offline:** check that ComfyUI is running and the address and port are right.
-  For Option A, make sure Host is `0.0.0.0`.
+- **Settings says offline:** check that the black ComfyUI window is open, that `run_nvidia_gpu.bat` has `--listen`,
+  and that the address is `http://host.docker.internal:8188`.
 - **"a model file is probably missing":** run `download_models.py` again on the GPU machine.
 - **See the logs:** `docker compose logs -f worker-gpu` (pictures and clips) or `docker compose logs -f worker-cpu`
   (voices and editing).

@@ -99,6 +99,9 @@ def _shot_images(db, job, progress, tick):
     shot = db.get(Shot, job.params["shot_id"])
     progress(0.05, f"Making pictures for shot {shot.number}")
     ids = shot_images(db, shot, job.params.get("count", 2), job.params.get("seed"), on_tick=tick)
+    if job.params.get("replace"):
+        shot.selected_images = ids[:2]
+        db.commit()
     return {"asset_ids": ids}
 
 
@@ -182,7 +185,9 @@ def _produce(db, job, progress, tick):
     img_jobs: dict[int, str] = {}
     for s in shots:
         if not s.reuse_of and (job.params.get("redo_images") or not s.selected_images):
-            j = create_job(db, "shot_images", {"shot_id": s.id, "count": 2}, project_id=ep.project_id,
+            j = create_job(db, "shot_images", {"shot_id": s.id, "count": 2,
+                                               "replace": bool(job.params.get("redo_images"))},
+                           project_id=ep.project_id,
                            episode_id=ep.id, shot_id=s.id)
             img_jobs[s.number] = j.id
             created.append(j.id)
