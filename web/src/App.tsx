@@ -386,7 +386,8 @@ function EpisodePage({ id, go, notify, jobs }: { id: number; go: (s: string) => 
           </div>
         </>
       ) : (
-        <RendersTab ep={ep} notify={notify} refreshJobs={jobs.refresh} reload={load} />
+        <RendersTab ep={ep} notify={notify} refreshJobs={jobs.refresh} reload={load}
+                    renderJobs={jobs.jobs.filter((j) => j.episode_id === ep.id && j.type.startsWith("render"))} />
       )}
     </div>
   );
@@ -496,11 +497,24 @@ function ShotCard({ shot, lines, job, characters, reload, notify, refreshJobs, z
   );
 }
 
-function RendersTab({ ep, notify, refreshJobs, reload }: { ep: Episode; notify: (e: unknown) => void; refreshJobs: () => void; reload: () => void }) {
+function RendersTab({ ep, notify, refreshJobs, reload, renderJobs }: {
+  ep: Episode; notify: (e: unknown) => void; refreshJobs: () => void; reload: () => void; renderJobs: Job[];
+}) {
+  const active = renderJobs.filter((j) => j.status === "queued" || j.status === "running");
+  const lastFailed = renderJobs.find((j) => j.status === "failed");
   return (
     <div className="stack">
       <h2>Finished videos</h2>
-      {ep.renders.length === 0 && <p className="muted">Nothing yet. Use “Make everything” above.</p>}
+      {active.map((j) => (
+        <div key={j.id} className="card">
+          <b>⏳ {j.status === "queued" ? "Waiting for pictures and voices before editing…" : `Editing the video: ${j.message || "starting"}`}</b>
+          <progress value={j.progress} max={1} />
+        </div>
+      ))}
+      {lastFailed && !active.length && (
+        <div className="job-status failed">⚠ The last edit failed: {lastFailed.error}</div>
+      )}
+      {ep.renders.length === 0 && !active.length && <p className="muted">Nothing yet. Use “Make everything” above.</p>}
       <div className="renders">
         {ep.renders.map((r) => (
           <div key={r.id} className="card render">

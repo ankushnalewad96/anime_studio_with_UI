@@ -16,15 +16,21 @@ COPY backend/requirements.txt backend/requirements-ai.txt backend/constraints.tx
 RUN pip install --retries 10 -r requirements.txt -c constraints.txt \
     && python -c "import sqlalchemy, fastapi, rq, psycopg; print('core packages OK')"
 
+# Set INSTALL_AI=0 for a small test image without voices (TTS_BACKEND=silent)
+ARG INSTALL_AI=1
+
 # 2) CPU build of PyTorch (keeps the image small; Kokoro voices run fine on the CPU)
-RUN pip install --retries 10 torch --index-url https://download.pytorch.org/whl/cpu
+RUN if [ "$INSTALL_AI" = "1" ]; then \
+      pip install --retries 10 torch --index-url https://download.pytorch.org/whl/cpu; fi
 
 # 3) Voice (Kokoro) and subtitle timing (faster-whisper)
-RUN pip install --retries 10 -r requirements-ai.txt -c constraints.txt \
-    && python -c "import kokoro, faster_whisper; print('AI packages OK')"
+RUN if [ "$INSTALL_AI" = "1" ]; then \
+      pip install --retries 10 -r requirements-ai.txt -c constraints.txt \
+      && python -c "import kokoro, faster_whisper; print('AI packages OK')"; fi
 
 # 4) Small English language model used by Kokoro (optional: Kokoro downloads it itself if this fails)
-RUN python -m spacy download en_core_web_sm || echo "spacy model will be downloaded on first use"
+RUN if [ "$INSTALL_AI" = "1" ]; then \
+      python -m spacy download en_core_web_sm || echo "spacy model will be downloaded on first use"; fi
 
 # Big bold subtitle font (SIL Open Font License)
 RUN mkdir -p /app/fonts && curl -fsSL -o /app/fonts/Poppins-ExtraBold.ttf \
