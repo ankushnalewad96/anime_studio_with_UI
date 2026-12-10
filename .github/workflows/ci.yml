@@ -9,7 +9,7 @@ jobs:
         with: { python-version: "3.12" }
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core
       - run: pip install -r backend/requirements.txt -c backend/constraints.txt pytest httpx
-      - run: cd backend && pytest -q
+      - run: cd backend && pytest -q tests
   integration:
     runs-on: ubuntu-latest
     services:
@@ -27,7 +27,7 @@ jobs:
         with: { python-version: "3.12" }
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core
       - run: pip install -r backend/requirements.txt -c backend/constraints.txt httpx
-      - run: cd backend && python scripts/integration_test.py
+      - run: cd backend && python scripts/run_integration.py
         env:
           DATABASE_URL: postgresql+psycopg://studio:studio@localhost:5432/studio
           REDIS_URL: redis://localhost:6379/0

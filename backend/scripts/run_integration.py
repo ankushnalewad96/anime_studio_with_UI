@@ -2,7 +2,7 @@
 (the same setup as Docker Compose). Runs "Make everything" twice for shots 1-8
 with mock pictures and silent voices, then checks that videos came out.
 
-    DATABASE_URL=postgresql+psycopg://... REDIS_URL=redis://... python scripts/integration_test.py
+    DATABASE_URL=postgresql+psycopg://... REDIS_URL=redis://... python scripts/run_integration.py
 """
 import os
 import subprocess
