@@ -50,6 +50,7 @@ label.check { color: var(--text); display: inline-flex; gap: 6px; align-items: c
 .chip { display: inline-block; font-size: 11px; padding: 2px 7px; border-radius: 99px; background: var(--panel2);
   border: 1px solid var(--border); margin-left: 4px; color: var(--muted); }
 .chip.motion { color: #8fd3ff; }
+.chip.test { color: #ffcf7a; }
 .chip.mem { color: #ffcf8a; }
 .thumb { aspect-ratio: 1; background: #0b0d12; border-radius: 8px; overflow: hidden; display: flex;
   align-items: center; justify-content: center; margin-bottom: 8px; }

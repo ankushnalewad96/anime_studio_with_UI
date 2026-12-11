@@ -5,6 +5,18 @@ from . import storage
 from .models import Asset, Character, Episode, Job, Line, Project, Short, Shot, Speaker
 
 
+def is_placeholder(db: Session, aid: int | None) -> bool:
+    from .pipeline.generate import is_placeholder as _is
+
+    return _is(db, aid)
+
+
+def has_placeholder_images(db: Session, s: Shot) -> bool:
+    from .pipeline.generate import has_placeholder_images as _has
+
+    return _has(db, s)
+
+
 def asset(a: Asset | None) -> dict | None:
     if a is None:
         return None
@@ -21,7 +33,8 @@ def _asset_url(db: Session, aid: int | None) -> str | None:
 
 def character(db: Session, c: Character) -> dict:
     return {"id": c.id, "key": c.key, "name": c.name, "description": c.description, "aliases": c.aliases or [],
-            "master_asset_id": c.master_asset_id, "master_url": _asset_url(db, c.master_asset_id)}
+            "master_asset_id": c.master_asset_id, "master_url": _asset_url(db, c.master_asset_id),
+            "master_placeholder": is_placeholder(db, c.master_asset_id)}
 
 
 def speaker(s: Speaker) -> dict:
@@ -45,6 +58,7 @@ def shot(db: Session, s: Shot) -> dict:
         "reuse_of": s.reuse_of, "min_duration": s.min_duration, "notes": s.notes,
         "selected_images": s.selected_images or [],
         "selected_urls": [_asset_url(db, i) for i in (s.selected_images or [])],
+        "placeholder": has_placeholder_images(db, s),
         "video_asset_id": s.video_asset_id, "video_url": _asset_url(db, s.video_asset_id),
     }
 

@@ -183,12 +183,38 @@ def _produce(db, job, progress, tick):
     shots = [s for s in ep.shots if s.number in nums]
     created: list[str] = []
     img_jobs: dict[int, str] = {}
+    from .pipeline.generate import has_placeholder_images, is_placeholder, resolve_refs
+    from .runtime import runtime_value
+
+    real_mode = runtime_value(db, "gen_backend") != "mock"
+    redo = bool(job.params.get("redo_images"))
+
+    # In GPU mode, test-mode placeholder masters are replaced first, so the shots use real faces.
+    master_jobs: dict[int, str] = {}
+    if real_mode:
+        for s in shots:
+            if s.reuse_of:
+                continue
+            try:
+                chars = resolve_refs(db, ep.project, s.refs or [])
+            except Exception:
+                continue  # the shot job will explain the problem
+            for c in chars:
+                if c.master_asset_id and c.id not in master_jobs and is_placeholder(db, c.master_asset_id):
+                    j = create_job(db, "character_master", {"character_id": c.id, "seed": None},
+                                   project_id=ep.project_id)
+                    master_jobs[c.id] = j.id
+                    created.append(j.id)
+
     for s in shots:
-        if not s.reuse_of and (job.params.get("redo_images") or not s.selected_images):
-            j = create_job(db, "shot_images", {"shot_id": s.id, "count": 2,
-                                               "replace": bool(job.params.get("redo_images"))},
+        if s.reuse_of:
+            continue
+        placeholder = real_mode and has_placeholder_images(db, s)
+        if redo or placeholder or not s.selected_images:
+            j = create_job(db, "shot_images", {"shot_id": s.id, "count": 2, "replace": redo or placeholder},
                            project_id=ep.project_id,
-                           episode_id=ep.id, shot_id=s.id)
+                           episode_id=ep.id, shot_id=s.id,
+                           depends_on=list(master_jobs.values()) or None)
             img_jobs[s.number] = j.id
             created.append(j.id)
     clip_jobs = []

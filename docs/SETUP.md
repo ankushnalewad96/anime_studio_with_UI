@@ -218,6 +218,10 @@ Put each file in the `models` sub-folder shown, inside your ComfyUI folder.
   (for example "needs a master picture for Ayane").
 - **Settings says offline:** check that the black ComfyUI window is open, that `run_nvidia_gpu.bat` has `--listen`,
   and that the address is `http://host.docker.internal:8188`.
+- **Still seeing coloured test pictures after switching to GPU mode:** pictures made in Test mode get a yellow
+  **test picture** tag. In GPU mode, **Make everything** replaces them (and test-mode character masters) by itself,
+  and **New pictures** on a shot shows the new ones right away. Older pictures stay under **Edit**.
+  On a 6 GB card the first picture can take a few minutes while the model loads; after that about 25 seconds each.
 - **"a model file is probably missing":** run `download_models.py` again on the GPU machine.
 - **See the logs:** `docker compose logs -f worker-gpu` (pictures and clips) or `docker compose logs -f worker-cpu`
   (voices and editing).

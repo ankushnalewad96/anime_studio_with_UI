@@ -65,6 +65,65 @@ def _master_paths(chars: list[Character], db: Session) -> list[Path]:
     return paths
 
 
+_PLACEHOLDER_CACHE: dict[tuple[str, float], bool] = {}
+
+
+def looks_like_placeholder(path: Path) -> bool:
+    try:
+        key = (str(path), path.stat().st_mtime)
+    except OSError:
+        return False
+    if key not in _PLACEHOLDER_CACHE:
+        _PLACEHOLDER_CACHE[key] = _looks_like_placeholder(path)
+    return _PLACEHOLDER_CACHE[key]
+
+
+def _looks_like_placeholder(path: Path) -> bool:
+    """True for a test-mode picture (a plain colour gradient with the prompt printed on it).
+
+    Pictures made by this version record "backend" in their meta. Older ones don't, so we look at
+    the pixels: test pictures have perfectly flat rows of colour near the top and bottom edges,
+    and their blue channel is never dark.
+    """
+    try:
+        from PIL import Image
+
+        with Image.open(path) as im:
+            im = im.convert("RGB")
+            w, h = im.size
+            if w < 64 or h < 64:
+                return False
+            rows = []
+            for y in (4, h - 5):
+                px = [im.getpixel((x, y)) for x in range(0, w, max(1, w // 64))]
+                if len(set(px)) != 1:
+                    return False
+                rows.append(px[0])
+            return rows[0] != rows[1] and rows[0][2] >= 60
+    except Exception:
+        return False
+
+
+def is_placeholder(db: Session, asset_id: int | None) -> bool:
+    if not asset_id:
+        return False
+    a = db.get(Asset, asset_id)
+    if a is None:
+        return False
+    backend = (a.meta or {}).get("backend")
+    if backend is not None:
+        return backend == "mock"
+    try:
+        return looks_like_placeholder(storage.abs_path(a.path))
+    except ValueError:
+        return False
+
+
+def has_placeholder_images(db: Session, shot: Shot) -> bool:
+    sel = shot.selected_images or []
+    return bool(sel) and any(is_placeholder(db, i) for i in sel)
+
+
 def generate_image(db: Session, project: Project, prompt: str, ref_paths: list[Path], folder: str,
                    seed: int | None, label: str, on_tick=None) -> str:
     """Make one picture and return its relative path."""
@@ -187,11 +246,14 @@ def shot_images(db: Session, shot: Shot, count: int = 2, seed: int | None = None
         rel = generate_image(db, project, prompt, refs, f"projects/{project.id}/ep{ep.number}/shots",
                              base_seed + i * 1000, f"Shot {shot.number} · {'ABCDEFGH'[i % 8]}", on_tick)
         a = Asset(project_id=project.id, kind="image", path=rel, shot_id=shot.id,
-                  meta={"seed": base_seed + i * 1000, "prompt": prompt, "refs": [c.key for c in chars]})
+                  meta={"seed": base_seed + i * 1000, "prompt": prompt, "refs": [c.key for c in chars],
+                        "backend": runtime_value(db, "gen_backend")})
         db.add(a)
         db.flush()
         ids.append(a.id)
-    if not shot.selected_images:
+    # Show the new pictures when nothing is picked yet, or when the picked ones are only
+    # test-mode placeholders and these are real ones.
+    if not shot.selected_images or (runtime_value(db, "gen_backend") != "mock" and has_placeholder_images(db, shot)):
         shot.selected_images = ids[:2]
     db.commit()
     return ids
@@ -235,7 +297,8 @@ def character_master(db: Session, character: Character, seed: int | None = None,
     )
     rel = generate_image(db, project, prompt, [], f"projects/{project.id}/characters", seed,
                          f"{character.name} master", on_tick)
-    a = Asset(project_id=project.id, kind="master", path=rel, meta={"prompt": prompt, "character_id": character.id})
+    a = Asset(project_id=project.id, kind="master", path=rel, meta={"prompt": prompt, "character_id": character.id,
+                                                                 "backend": runtime_value(db, "gen_backend")})
     db.add(a)
     db.flush()
     character.master_asset_id = a.id  # newest becomes the master; older ones stay under "Edit"

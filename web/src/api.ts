@@ -2,7 +2,7 @@
 
 export type Character = {
   id: number; key: string; name: string; description: string; aliases: string[];
-  master_asset_id: number | null; master_url: string | null;
+  master_asset_id: number | null; master_url: string | null; master_placeholder?: boolean;
 };
 export type Speaker = { id: number; name: string; voice: string; speed: number };
 export type Project = {
@@ -14,7 +14,7 @@ export type Shot = {
   id: number; number: number; scene_number: number; scene_title: string; quote: string; prompt: string;
   refs: string[]; animate: boolean; motion_prompt: string; memory: boolean; overlay_text: string;
   reuse_of: number | null; min_duration: number; notes: string;
-  selected_images: number[]; selected_urls: (string | null)[];
+  selected_images: number[]; selected_urls: (string | null)[]; placeholder?: boolean;
   video_asset_id: number | null; video_url: string | null;
 };
 export type Line = {

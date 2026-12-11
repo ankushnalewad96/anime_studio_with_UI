@@ -225,7 +225,7 @@ def delete_character(cid: int, db: Session = Depends(get_db)):
 async def upload_master(cid: int, file: UploadFile = File(...), db: Session = Depends(get_db)):
     c = _get(db, Character, cid)
     rel = await _save_upload(file, f"projects/{c.project_id}/characters", IMAGE_TYPES)
-    a = Asset(project_id=c.project_id, kind="master", path=rel, meta={"character_id": c.id, "uploaded": True})
+    a = Asset(project_id=c.project_id, kind="master", path=rel, meta={"character_id": c.id, "uploaded": True, "backend": "upload"})
     db.add(a)
     db.flush()
     c.master_asset_id = a.id
@@ -368,7 +368,9 @@ def shot_assets(sid: int, db: Session = Depends(get_db)):
 @router.post("/shots/{sid}/images")
 def make_images(sid: int, body: SeedIn | None = None, db: Session = Depends(get_db)):
     s = _get(db, Shot, sid)
-    params = {"shot_id": s.id, "count": (body.count if body and body.count else 2), "seed": body.seed if body else None}
+    # "New pictures" shows the new ones right away; older ones stay under "Edit".
+    params = {"shot_id": s.id, "count": (body.count if body and body.count else 2),
+              "seed": body.seed if body else None, "replace": True}
     return ser.job(create_job(db, "shot_images", params, project_id=s.episode.project_id, episode_id=s.episode_id,
                               shot_id=s.id))
 
@@ -389,7 +391,7 @@ async def upload_shot_image(sid: int, file: UploadFile = File(...), db: Session 
     kind = "video" if suffix in (".mp4", ".mov", ".webm") else "image"
     rel = await _save_upload(file, f"projects/{ep.project_id}/ep{ep.number}/uploads",
                              IMAGE_TYPES | {".mp4", ".mov", ".webm"})
-    a = Asset(project_id=ep.project_id, kind=kind, path=rel, shot_id=s.id, meta={"uploaded": True})
+    a = Asset(project_id=ep.project_id, kind=kind, path=rel, shot_id=s.id, meta={"uploaded": True, "backend": "upload"})
     db.add(a)
     db.flush()
     if kind == "video":

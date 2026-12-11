@@ -182,7 +182,8 @@ function CharacterCard({ c, reload, notify, jobs }: { c: Character; reload: () =
   return (
     <div className="card char-card">
       <div className="thumb">{c.master_url ? <img src={c.master_url} alt={c.name} /> : <div className="empty">No master picture</div>}</div>
-      <h3>{c.name} <span className="chip">{c.key}</span></h3>
+      <h3>{c.name} <span className="chip">{c.key}</span>
+        {c.master_placeholder && <span className="chip test" title="Made in Test mode. Click Generate (GPU mode) or Upload to replace it.">test picture</span>}</h3>
       <div className="row gap wrap">
         <button onClick={() => fileRef.current?.click()}>Upload</button>
         <button disabled={busy} onClick={() => api.post(`/characters/${c.id}/generate-master`).then(jobs.refresh).catch(notify)}>
@@ -342,7 +343,7 @@ function EpisodePage({ id, go, notify, jobs }: { id: number; go: (s: string) => 
           <a className="muted" href={`#/project/${ep.project_id}`}>← {project?.name ?? "Series"}</a>
           <h1>Episode {ep.number}: {ep.title}</h1>
           <p className="muted">
-            Pictures {done}/{ep.shots.length} · {zoomClips ? "Motion shots use the zoom/pan effect" : `Clips ${clips}/${ep.shots.filter((s) => s.animate).length}`} ·
+            Pictures {done}/{ep.shots.length}{ep.shots.some((s) => s.placeholder) ? ` (${ep.shots.filter((s) => s.placeholder).length} are test pictures)` : ""} · {zoomClips ? "Motion shots use the zoom/pan effect" : `Clips ${clips}/${ep.shots.filter((s) => s.animate).length}`} ·
             Voice lines {voiced}/{ep.lines.filter((l) => l.kind === "voice").length}
           </p>
         </div>
@@ -433,6 +434,7 @@ function ShotCard({ shot, lines, job, characters, reload, notify, refreshJobs, z
             {shot.refs.map((r) => <span key={r} className="chip">{r}</span>)}
             {shot.animate && <span className="chip motion">motion</span>}
             {shot.memory && <span className="chip mem">flashback</span>}
+            {shot.placeholder && <span className="chip test" title="Made in Test mode. In GPU mode, Make everything or New pictures replaces it.">test picture</span>}
           </span>
         </div>
         {lines.map((l) => (
