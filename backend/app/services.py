@@ -27,7 +27,8 @@ def import_pack(db: Session, project: Project, text: str, episode_number: int | 
         ep.shots.append(Shot(number=s.number, scene_number=s.scene_number, scene_title=s.scene_title,
                              quote=s.quote, prompt=s.prompt, refs=s.refs, animate=s.animate,
                              motion_prompt=s.motion_prompt, memory=s.memory, overlay_text=s.overlay_text,
-                             reuse_of=s.reuse_of, min_duration=s.min_duration, notes=s.notes, selected_images=[]))
+                             reuse_of=s.reuse_of, min_duration=s.min_duration, notes=s.notes, selected_images=[],
+                             action=s.action, end_prompt=s.end_prompt))
     for ln in pack.lines:
         ep.lines.append(Line(shot_number=ln.shot_number, order=ln.order, speaker=ln.speaker, kind=ln.kind,
                              text=ln.text, words=[]))

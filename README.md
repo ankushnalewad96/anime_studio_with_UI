@@ -27,6 +27,7 @@ Every model allows use on a monetized channel. Details and the models we deliber
 ## Start here
 
 👉 **[docs/SETUP.md](docs/SETUP.md)**: a step-by-step guide for Windows, written for beginners.
+👉 **[docs/FIGHT_SCENES.md](docs/FIGHT_SCENES.md)**: how to make great fight scenes (Wan 2.2 14B on a rented GPU).
 
 Short version:
 

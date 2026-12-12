@@ -58,3 +58,26 @@ def init_db() -> None:
     from . import models  # noqa: F401  (register tables)
 
     Base.metadata.create_all(engine)
+    _add_missing_columns()
+
+
+# Columns added after the first release. create_all() makes new tables but does not
+# change old ones, so add them here (works on SQLite and Postgres).
+_NEW_COLUMNS = {
+    "shots": {"action": "BOOLEAN", "end_prompt": "TEXT DEFAULT ''"},
+}
+
+
+def _add_missing_columns() -> None:
+    from sqlalchemy import inspect, text
+
+    insp = inspect(engine)
+    with engine.begin() as conn:
+        for table, cols in _NEW_COLUMNS.items():
+            if not insp.has_table(table):
+                continue
+            have = {c["name"] for c in insp.get_columns(table)}
+            for name, ddl in cols.items():
+                if name not in have:
+                    if_not = "IF NOT EXISTS " if engine.dialect.name == "postgresql" else ""
+                    conn.execute(text(f'ALTER TABLE {table} ADD COLUMN {if_not}"{name}" {ddl}'))

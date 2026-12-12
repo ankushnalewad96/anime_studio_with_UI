@@ -9,6 +9,8 @@ production pack":
   Style block:    3D look (ends every prompt):                    followed by a ``` block
   Shots:          Shot 1 · "line" · Upload: Y30                    followed by a ``` block
                   Motion: ... | Still: ...
+                  End pose: ...      (optional, fights: how the move ends; the clip goes start -> end)
+                  Action: yes / no   (optional, fights; otherwise found from words like punch, kick, sword)
 """
 from __future__ import annotations
 
@@ -50,6 +52,8 @@ class PackShot:
     reuse_of: int | None = None
     min_duration: float = 0.0
     notes: str = ""
+    action: bool | None = None
+    end_prompt: str = ""
 
 
 @dataclass
@@ -177,6 +181,12 @@ def parse_production_pack(text: str) -> Pack:
             current = _parse_shot_header(int(m.group(1)), m.group(2), scene_no, scene_title)
             pack.shots.append(current)
             pending = "shot"
+            continue
+        if current and re.match(r"(?i)^end pose:", line):
+            current.end_prompt = line.split(":", 1)[1].strip()
+            continue
+        if current and re.match(r"(?i)^action:", line):
+            current.action = line.split(":", 1)[1].strip().lower() in ("yes", "y", "true", "1", "fight")
             continue
         if current and (line.startswith("Motion:") or line.startswith("Still:")):
             body = line.split(":", 1)[1].strip()

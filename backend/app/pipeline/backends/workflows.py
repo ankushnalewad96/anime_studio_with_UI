@@ -56,7 +56,36 @@ WAN22_5B_FILES = [
               "VAELoader", "vae_name", "1.4 GB"),
 ]
 
-WORKFLOW_FILES = {"flux2_klein_4b": FLUX2_KLEIN_FILES, "wan22_ti2v_5b": WAN22_5B_FILES}
+# Wan 2.2 I2V A14B (Apache 2.0): two experts (high noise for motion, low noise for detail).
+# Much better at fast, large movements (fights) than the 5B model. Needs a 24 GB GPU.
+# The 4-step "Lightning" LoRAs (lightx2v, Apache 2.0) make it about 6x faster but calmer.
+WAN22_14B_FILES = [
+    ModelFile("diffusion_models", "wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors",
+              "https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/diffusion_models/wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors",
+              "UNETLoader", "unet_name", "14.3 GB"),
+    ModelFile("diffusion_models", "wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors",
+              "https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/diffusion_models/wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors",
+              "UNETLoader", "unet_name", "14.3 GB"),
+    ModelFile("loras", "wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors",
+              "https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/loras/wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors",
+              "LoraLoaderModelOnly", "lora_name", "1.2 GB"),
+    ModelFile("loras", "wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors",
+              "https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/loras/wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors",
+              "LoraLoaderModelOnly", "lora_name", "1.2 GB"),
+    WAN22_5B_FILES[1],  # same UMT5 text encoder
+    ModelFile("vae", "wan_2.1_vae.safetensors",
+              "https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/vae/wan_2.1_vae.safetensors",
+              "VAELoader", "vae_name", "0.25 GB"),
+]
+
+WORKFLOW_FILES = {"flux2_klein_4b": FLUX2_KLEIN_FILES, "wan22_ti2v_5b": WAN22_5B_FILES,
+                  "wan22_i2v_14b": WAN22_14B_FILES}
+
+# Extra things to avoid in fight clips (Wan reads English too).
+ACTION_NEGATIVE = (
+    "slow motion, frozen pose, stiff body, floating limbs, extra arms, extra legs, merged bodies, "
+    "face changing, outfit changing, blurry smear, jitter, characters sliding without contact"
+)
 
 # Wan's standard negative prompt (the model was trained with Chinese negatives).
 WAN_NEGATIVE = (
@@ -140,6 +169,64 @@ def wan22_5b_graph(prompt: str, start_image: str, width: int, height: int, frame
         "save": {"class_type": "SaveVideo", "inputs": {
             "video": ["video", 0], "filename_prefix": prefix, "format": "mp4", "format.codec": "auto"}},
     }
+    return g, "save"
+
+
+def wan22_14b_graph(prompt: str, start_image: str, width: int, height: int, frames: int, fps: int,
+                    steps: int = 20, seed: int = 0, negative: str = WAN_NEGATIVE, fast: bool = False,
+                    end_image: str | None = None, prefix: str = "anime_studio/clip") -> tuple[dict, str]:
+    """Wan 2.2 I2V A14B, as in the official ComfyUI templates (image-to-video and first-last-frame).
+
+    fast=True adds the 4-step Lightning LoRAs (cfg 1). end_image makes the clip move from the
+    start picture to the end picture (good for a punch landing, a sword swing finishing...)."""
+    width, height = _snap(width, 16), _snap(height, 16)
+    frames = ((max(frames, 5) - 1) // 4) * 4 + 1
+    if fast:
+        steps, cfg = 4, 1.0
+    else:
+        cfg = 3.5
+    split = max(1, steps // 2)
+    g: dict = {
+        "unet_hi": {"class_type": "UNETLoader", "inputs": {
+            "unet_name": "wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors", "weight_dtype": "default"}},
+        "unet_lo": {"class_type": "UNETLoader", "inputs": {
+            "unet_name": "wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors", "weight_dtype": "default"}},
+        "clip": {"class_type": "CLIPLoader", "inputs": {
+            "clip_name": "umt5_xxl_fp8_e4m3fn_scaled.safetensors", "type": "wan", "device": "default"}},
+        "vae": {"class_type": "VAELoader", "inputs": {"vae_name": "wan_2.1_vae.safetensors"}},
+        "pos": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["clip", 0]}},
+        "neg": {"class_type": "CLIPTextEncode", "inputs": {"text": negative, "clip": ["clip", 0]}},
+        "img": {"class_type": "LoadImage", "inputs": {"image": start_image}},
+    }
+    hi, lo = ["unet_hi", 0], ["unet_lo", 0]
+    if fast:
+        g["lora_hi"] = {"class_type": "LoraLoaderModelOnly", "inputs": {
+            "model": hi, "lora_name": "wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors", "strength_model": 1.0}}
+        g["lora_lo"] = {"class_type": "LoraLoaderModelOnly", "inputs": {
+            "model": lo, "lora_name": "wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors", "strength_model": 1.0}}
+        hi, lo = ["lora_hi", 0], ["lora_lo", 0]
+    shift = 8.0 if end_image else 5.0
+    g["shift_hi"] = {"class_type": "ModelSamplingSD3", "inputs": {"model": hi, "shift": shift}}
+    g["shift_lo"] = {"class_type": "ModelSamplingSD3", "inputs": {"model": lo, "shift": shift}}
+    cond = {"positive": ["pos", 0], "negative": ["neg", 0], "vae": ["vae", 0],
+            "width": width, "height": height, "length": frames, "batch_size": 1, "start_image": ["img", 0]}
+    if end_image:
+        g["img_end"] = {"class_type": "LoadImage", "inputs": {"image": end_image}}
+        g["cond"] = {"class_type": "WanFirstLastFrameToVideo", "inputs": {**cond, "end_image": ["img_end", 0]}}
+    else:
+        g["cond"] = {"class_type": "WanImageToVideo", "inputs": cond}
+    common = {"positive": ["cond", 0], "negative": ["cond", 1], "steps": steps, "cfg": cfg,
+              "sampler_name": "euler", "scheduler": "simple"}
+    g["k_hi"] = {"class_type": "KSamplerAdvanced", "inputs": {
+        **common, "model": ["shift_hi", 0], "latent_image": ["cond", 2], "add_noise": "enable", "noise_seed": seed,
+        "start_at_step": 0, "end_at_step": split, "return_with_leftover_noise": "enable"}}
+    g["k_lo"] = {"class_type": "KSamplerAdvanced", "inputs": {
+        **common, "model": ["shift_lo", 0], "latent_image": ["k_hi", 0], "add_noise": "disable", "noise_seed": 0,
+        "start_at_step": split, "end_at_step": 10000, "return_with_leftover_noise": "disable"}}
+    g["decode"] = {"class_type": "VAEDecode", "inputs": {"samples": ["k_lo", 0], "vae": ["vae", 0]}}
+    g["video"] = {"class_type": "CreateVideo", "inputs": {"images": ["decode", 0], "fps": float(fps)}}
+    g["save"] = {"class_type": "SaveVideo", "inputs": {
+        "video": ["video", 0], "filename_prefix": prefix, "format": "mp4", "format.codec": "auto"}}
     return g, "save"
 
 

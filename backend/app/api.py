@@ -51,7 +51,7 @@ def health():
 def system(db: Session = Depends(get_db)):
     from .pipeline.backends.workflows import WORKFLOW_FILES
 
-    from .pipeline.generate import clip_mode, comfy_client, image_size, is_low_vram, server_urls
+    from .pipeline.generate import clip_mode, comfy_client, image_size, is_low_vram, server_urls, video_model
 
     s = get_settings()
     w, h = image_size(db)
@@ -63,7 +63,9 @@ def system(db: Session = Depends(get_db)):
         "low_vram": is_low_vram(db),
         "image_size": f"{w}x{h}",
         "image_workflow": s.image_workflow,
-        "video_workflow": s.video_workflow,
+        "video_workflow": "wan22_i2v_14b" if video_model(db).startswith("14b") and not s.video_workflow.startswith("custom:")
+        else s.video_workflow,
+        "video_model": video_model(db),
         "tts_backend": s.tts_backend,
         "queue_mode": s.queue_mode,
         "has_password": bool(runtime_value(db, "comfyui_password")),
@@ -78,7 +80,7 @@ def system(db: Session = Depends(get_db)):
     if out["clip_mode"] == "ai":
         for u in server_urls(db, "video"):
             roles.setdefault(u, []).append("clips")
-    wf_for = {"pictures": s.image_workflow, "clips": s.video_workflow}
+    wf_for = {"pictures": s.image_workflow, "clips": out["video_workflow"]}
     for url, used_for in roles.items():
         info: dict = {"url": url, "online": False, "missing_models": [], "used_for": used_for}
         try:
@@ -115,6 +117,7 @@ class SettingsIn(BaseModel):
     low_vram: bool | None = None
     comfyui_password: str | None = None
     comfyui_video_password: str | None = None
+    video_model: str | None = None
 
 
 @router.put("/system/settings")
@@ -126,6 +129,8 @@ def update_settings(body: SettingsIn, db: Session = Depends(get_db)):
             v = "" if v is None else v
             if k == "gen_backend" and v not in ("comfyui", "mock"):
                 raise HTTPException(400, "gen_backend must be comfyui or mock")
+            if k == "video_model" and v not in ("5b", "14b", "14b_smart", "14b_fast"):
+                raise HTTPException(400, "video_model must be 5b, 14b, 14b_smart or 14b_fast")
             if k == "clip_mode" and v not in ("ai", "zoom"):
                 raise HTTPException(400, "clip_mode must be ai or zoom")
             set_runtime_value(db, k, v.strip() if isinstance(v, str) else v)
@@ -352,6 +357,8 @@ class ShotIn(BaseModel):
     min_duration: float | None = None
     selected_images: list[int] | None = None
     video_asset_id: int | None = None
+    action: bool | None = None  # send null to go back to "decide from the words"
+    end_prompt: str | None = None
 
 
 @router.patch("/shots/{sid}")

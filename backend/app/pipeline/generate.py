@@ -15,7 +15,8 @@ from ..models import Asset, Character, Project, Shot
 from ..runtime import runtime_value
 from .backends import mock
 from .backends.comfyui import ComfyClient
-from .backends.workflows import fill_custom, flux2_klein_graph, load_custom, wan22_5b_graph
+from .backends.workflows import (ACTION_NEGATIVE, WAN_NEGATIVE, fill_custom, flux2_klein_graph, load_custom,
+                                 wan22_14b_graph, wan22_5b_graph)
 
 DEFAULT_VIDEO_STYLE = (
     "3D CGI animation, Chinese 3D donghua style, smooth natural motion, consistent character, "
@@ -49,9 +50,44 @@ def compose_image_prompt(project: Project, shot_prompt: str) -> str:
     return p
 
 
-def compose_video_prompt(project: Project, motion: str) -> str:
+def compose_video_prompt(project: Project, motion: str, action: bool = False) -> str:
     style = (project.video_style or "").strip() or DEFAULT_VIDEO_STYLE
-    return f"{motion.strip().rstrip('.')}. {style}"
+    motion = motion.strip().rstrip(".")
+    if action:
+        motion = f"{motion}. {VIDEO_ACTION}"
+    return f"{motion}. {style}"
+
+
+# ---------------------------------------------------------------------------
+# Fight / action shots
+# ---------------------------------------------------------------------------
+ACTION_WORDS = (
+    "fight", "punch", "kick", "strike", "strikes", "slash", "sword", "blade", "clash", "dodge", "block",
+    "attack", "battle", "combat", "uppercut", "elbow", "knee", "grapple", "throws him", "throws her",
+    "parry", "lunge", "slam", "impact", "explosion", "blast", "martial", "sparring", "spar",
+)
+IMAGE_ACTION = (
+    "dynamic mid-action pose, strong diagonal composition, dramatic foreshortening, motion blur on the fastest limb, "
+    "dust and debris in the air, rim light, high contrast cinematic action frame, anatomically correct hands and limbs"
+)
+VIDEO_ACTION = (
+    "High-speed martial arts choreography with powerful, fast strikes and clear impact, bodies move with weight "
+    "and momentum and follow through, hair and clothes whip with the motion, dynamic camera follows the action, "
+    "sharp clean motion, cinematic 3D donghua action, both characters keep the same face, hair and outfit"
+)
+
+
+def is_action(shot: Shot) -> bool:
+    """A fight/action shot: set by hand, or found from words like punch, kick, sword."""
+    if shot.action is not None:
+        return bool(shot.action)
+    text = f" {shot.prompt} {shot.motion_prompt} ".lower()
+    return any(re.search(rf"\b{re.escape(w)}", text) for w in ACTION_WORDS)
+
+
+def video_model(db: Session) -> str:
+    v = str(runtime_value(db, "video_model") or "5b").strip().lower()
+    return v if v in ("5b", "14b", "14b_smart", "14b_fast") else "5b"
 
 
 def _master_paths(chars: list[Character], db: Session) -> list[Path]:
@@ -153,7 +189,7 @@ def generate_image(db: Session, project: Project, prompt: str, ref_paths: list[P
 
 
 def generate_clip(db: Session, project: Project, prompt: str, image: Path, folder: str,
-                  seed: int | None, on_tick=None) -> str:
+                  seed: int | None, on_tick=None, action: bool = False, end_image: Path | None = None) -> str:
     s = get_settings()
     seed = seed if seed is not None else random.randint(1, 2**31)
     backend = runtime_value(db, "gen_backend")
@@ -163,12 +199,21 @@ def generate_clip(db: Session, project: Project, prompt: str, image: Path, folde
         return rel
     client = comfy_client(db, _server(db, "video"))
     name = client.upload_image(image)
+    model = video_model(db)
     wf = s.video_workflow
     if wf.startswith("custom:"):
         vals = {"{{PROMPT}}": prompt, "{{SEED}}": seed, "{{WIDTH}}": s.video_width, "{{HEIGHT}}": s.video_height,
                 "{{FRAMES}}": s.video_frames, "{{FPS}}": s.video_fps, "{{STEPS}}": s.video_steps,
                 "{{IMAGE_1}}": name, "{{NEGATIVE}}": ""}
         graph, out_node = fill_custom(load_custom(wf.split(":", 1)[1]), vals)
+    elif model.startswith("14b"):
+        # 14b_smart: full quality for fights (the 4-step LoRA calms motion down), fast for calm shots
+        fast = model == "14b_fast" or (model == "14b_smart" and not action)
+        end_name = client.upload_image(end_image) if end_image else None
+        negative = f"{WAN_NEGATIVE}，{ACTION_NEGATIVE}" if action else WAN_NEGATIVE
+        graph, out_node = wan22_14b_graph(prompt, name, s.video14_width, s.video14_height, s.video14_frames,
+                                          s.video14_fps, s.video14_steps, seed, negative=negative, fast=fast,
+                                          end_image=end_name)
     else:
         graph, out_node = wan22_5b_graph(prompt, name, s.video_width, s.video_height, s.video_frames,
                                          s.video_fps, s.video_steps, seed)
@@ -255,15 +300,26 @@ def shot_images(db: Session, shot: Shot, count: int = 2, seed: int | None = None
             "Upload or generate it on the Characters page first."
         )
     refs = _master_paths(chars, db)
-    prompt = compose_image_prompt(project, shot.prompt)
+    action = is_action(shot)
+    extra = f", {IMAGE_ACTION}" if action else ""
+    prompt = compose_image_prompt(project, shot.prompt.strip().rstrip(", .") + extra)
+    end_prompt = (compose_image_prompt(project, shot.end_prompt.strip().rstrip(", .") + extra)
+                  if (shot.end_prompt or "").strip() else "")
     ids = []
     base_seed = seed if seed is not None else random.randint(1, 2**30)
     for i in range(count):
-        rel = generate_image(db, project, prompt, refs, f"projects/{project.id}/ep{ep.number}/shots",
-                             base_seed + i * 1000, f"Shot {shot.number} · {'ABCDEFGH'[i % 8]}", on_tick)
+        # With an end pose, A is how the move starts and B is how it ends (same seed keeps them alike).
+        if end_prompt:
+            p, sd, label = (prompt if i % 2 == 0 else end_prompt), base_seed + (i // 2) * 1000, \
+                ("start" if i % 2 == 0 else "end")
+        else:
+            p, sd, label = prompt, base_seed + i * 1000, "ABCDEFGH"[i % 8]
+        rel = generate_image(db, project, p, refs, f"projects/{project.id}/ep{ep.number}/shots",
+                             sd, f"Shot {shot.number} · {label}", on_tick)
         a = Asset(project_id=project.id, kind="image", path=rel, shot_id=shot.id,
-                  meta={"seed": base_seed + i * 1000, "prompt": prompt, "refs": [c.key for c in chars],
-                        "backend": runtime_value(db, "gen_backend")})
+                  meta={"seed": sd, "prompt": p, "refs": [c.key for c in chars],
+                        "backend": runtime_value(db, "gen_backend"),
+                        **({"pose": label} if end_prompt else {})})
         db.add(a)
         db.flush()
         ids.append(a.id)
@@ -291,11 +347,18 @@ def shot_clip(db: Session, shot: Shot, seed: int | None = None, on_tick=None) ->
     img = db.get(Asset, src_shot.selected_images[0])
     if not shot.motion_prompt.strip():
         raise UserFacingError(f"Shot {shot.number} has no motion prompt.")
-    prompt = compose_video_prompt(project, shot.motion_prompt)
+    action = is_action(shot)
+    end_img = None
+    if (src_shot.end_prompt or "").strip() and len(src_shot.selected_images) > 1:
+        if video_model(db).startswith("14b"):
+            end_img = db.get(Asset, src_shot.selected_images[1])
+    prompt = compose_video_prompt(project, shot.motion_prompt, action)
     rel = generate_clip(db, project, prompt, storage.abs_path(img.path),
-                        f"projects/{project.id}/ep{ep.number}/clips", seed, on_tick)
+                        f"projects/{project.id}/ep{ep.number}/clips", seed, on_tick, action=action,
+                        end_image=storage.abs_path(end_img.path) if end_img else None)
     a = Asset(project_id=project.id, kind="video", path=rel, shot_id=shot.id,
-              meta={"prompt": prompt, "from_image": img.id})
+              meta={"prompt": prompt, "from_image": img.id, "action": action, "model": video_model(db),
+                    **({"to_image": end_img.id} if end_img else {})})
     db.add(a)
     db.flush()
     shot.video_asset_id = a.id

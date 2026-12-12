@@ -23,6 +23,7 @@ from .. import storage
 from ..config import get_settings
 from ..models import Asset, Episode, Line, Shot
 from .backends import mock
+from .generate import is_action
 from .subtitles import Cue, line_cues, write_ass, write_srt
 from .voice import SAMPLE_RATE
 
@@ -119,11 +120,13 @@ def _visuals(db, shot: Shot, all_shots: dict[int, Shot]) -> tuple[list[Path], Pa
     return images, clip
 
 
-def camera_move(motion_prompt: str) -> str:
+def camera_move(motion_prompt: str, action: bool = False) -> str:
     """Pick a CapCut-style camera move from a motion prompt (used when clips are
     made with the zoom/pan effect instead of an AI video model)."""
     m = (motion_prompt or "").lower()
     rules = [
+        (("shake", "shakes", "impact", "hits", "lands", "explodes", "explosion", "slam"), "shake"),
+        (("crash zoom", "snap zoom", "whip", "rushes", "dashes", "lunges"), "crash_zoom"),
         (("pull back", "pulls back", "zoom out", "zooms out", "tracks backward", "dolly out", "pulls away"), "zoom_out"),
         (("push-in", "push in", "pushes in", "zoom in", "zooms in", "dolly in", "moves closer", "closer"), "push_in"),
         (("pan left", "pans left", "slides left", "moves left"), "pan_left"),
@@ -134,7 +137,7 @@ def camera_move(motion_prompt: str) -> str:
     for words, move in rules:
         if any(w in m for w in words):
             return move
-    return "push_in"
+    return "crash_zoom" if action else "push_in"
 
 
 def _still_segment(img: Path, dur: float, out: Path, W: int, H: int, fps: int, zoom_in: bool, extra: str,
@@ -147,6 +150,12 @@ def _still_segment(img: Path, dur: float, out: Path, W: int, H: int, fps: int, z
         x, y = cx, cy
     elif move == "push_in":
         z, x, y = f"min(1+0.22*on/{f},1.22)", cx, cy
+    elif move == "crash_zoom":  # fast zoom in the first quarter, then hold (anime "snap zoom")
+        z, x, y = f"min(1+0.35*on/({f}*0.25+1),1.35)", cx, cy
+    elif move == "shake":  # impact shake that settles down
+        z = "1.12"
+        x = f"{cx}+18*sin(on*2.3)*max(0,1-on/({f}*0.6+1))"
+        y = f"{cy}+12*cos(on*3.1)*max(0,1-on/({f}*0.6+1))"
     elif move == "zoom_out":
         z, x, y = f"max(1.22-0.22*on/{f},1.0)", cx, cy
     elif move in ("pan_left", "pan_right"):
@@ -164,8 +173,10 @@ def _still_segment(img: Path, dur: float, out: Path, W: int, H: int, fps: int, z
          "-preset", "veryfast", "-crf", "18", "-an", str(out)])
 
 
-def _clip_segment(clip: Path, dur: float, out: Path, W: int, H: int, fps: int, extra: str) -> None:
-    vf = (f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1,fps={fps}{extra},"
+def _clip_segment(clip: Path, dur: float, out: Path, W: int, H: int, fps: int, extra: str,
+                  speed: float = 1.0) -> None:
+    pre = f"setpts=PTS/{speed:.3f}," if abs(speed - 1.0) > 0.01 else ""
+    vf = (f"{pre}scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1,fps={fps}{extra},"
           "format=yuv420p")
     _ff(["-i", str(clip), "-t", f"{dur:.3f}", "-vf", vf, "-r", str(fps), "-c:v", "libx264",
          "-preset", "veryfast", "-crf", "18", "-an", str(out)])
@@ -184,16 +195,22 @@ def render_segments(db, placed: list[Placed], all_shots: dict[int, Shot], work: 
             images = [ph]
         parts: list[tuple[str, Path, float]] = []
         remaining = p.duration
+        action = is_action(shot)
+        speed = 1.0
         if clip and shot.animate:
             clip_len = media_duration(clip)
+            if action and clip_len > remaining:
+                # Fights feel faster and sharper when the whole move plays a bit quicker (up to 2x)
+                speed = min(2.0, clip_len / remaining)
+                clip_len = clip_len / speed
             use = min(clip_len, remaining)
             parts.append(("clip", clip, use))
             remaining -= use
             if remaining > 0.05:
                 parts.append(("still", images[-1] if images else clip, remaining))
         else:
-            pics = images[:2] if remaining >= 3.5 else images[:1]
-            kind = "move" if shot.animate else "still"  # motion shot without a clip: camera move effect
+            pics = images[:2] if (remaining >= 3.5 or (action and shot.end_prompt)) else images[:1]
+            kind = "move" if shot.animate or action else "still"  # no clip: camera move effect
             for i, img in enumerate(pics):
                 d = remaining / len(pics)
                 parts.append((kind, img, d))
@@ -205,9 +222,13 @@ def render_segments(db, placed: list[Placed], all_shots: dict[int, Shot], work: 
                     _ff(["-sseof", "-0.1", "-i", str(src), "-frames:v", "1", "-update", "1", str(last)])
                     _still_segment(last, d, out, W, H, fps, True, extra)
                 else:
-                    _clip_segment(src, d, out, W, H, fps, extra)
+                    _clip_segment(src, d, out, W, H, fps, extra, speed=speed)
             elif kind == "move":
-                _still_segment(src, d, out, W, H, fps, True, extra, move=camera_move(shot.motion_prompt))
+                move = camera_move(shot.motion_prompt)
+                if action:  # punchy moves for fights: snap zoom on the start pose, impact shake on the end
+                    move = "crash_zoom" if i == 0 and len(parts) > 1 else ("shake" if len(parts) > 1 else
+                                                                           camera_move(shot.motion_prompt, True))
+                _still_segment(src, d, out, W, H, fps, True, extra, move=move)
             else:
                 _still_segment(src, d, out, W, H, fps, (n + i) % 2 == 0, extra)
             segs.append(out)

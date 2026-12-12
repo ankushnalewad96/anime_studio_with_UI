@@ -51,6 +51,7 @@ label.check { color: var(--text); display: inline-flex; gap: 6px; align-items: c
   border: 1px solid var(--border); margin-left: 4px; color: var(--muted); }
 .chip.motion { color: #8fd3ff; }
 .chip.test { color: #ffcf7a; }
+.chip.fight { color: #ff7a7a; }
 .chip.mem { color: #ffcf8a; }
 .thumb { aspect-ratio: 1; background: #0b0d12; border-radius: 8px; overflow: hidden; display: flex;
   align-items: center; justify-content: center; margin-bottom: 8px; }
@@ -59,6 +60,9 @@ label.check { color: var(--text); display: inline-flex; gap: 6px; align-items: c
 .variants { display: flex; flex-wrap: wrap; gap: 6px; }
 .variants img { width: 120px; border-radius: 6px; cursor: pointer; border: 2px solid transparent; }
 .variants img.picked { border-color: var(--accent); }
+.variants > div { display: flex; flex-direction: column; gap: 4px; width: 200px; border: 2px solid transparent; border-radius: 6px; }
+.variants > div.picked { border-color: var(--accent); }
+.variants video { width: 100%; border-radius: 6px; }
 .table { width: 100%; border-collapse: collapse; }
 .table td, .table th { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); font-size: 14px; }
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0; }

@@ -17,6 +17,12 @@ def has_placeholder_images(db: Session, s: Shot) -> bool:
     return _has(db, s)
 
 
+def _is_action(s: Shot) -> bool:
+    from .pipeline.generate import is_action
+
+    return is_action(s)
+
+
 def asset(a: Asset | None) -> dict | None:
     if a is None:
         return None
@@ -59,6 +65,7 @@ def shot(db: Session, s: Shot) -> dict:
         "selected_images": s.selected_images or [],
         "selected_urls": [_asset_url(db, i) for i in (s.selected_images or [])],
         "placeholder": has_placeholder_images(db, s),
+        "action": _is_action(s), "action_set": s.action, "end_prompt": s.end_prompt or "",
         "video_asset_id": s.video_asset_id, "video_url": _asset_url(db, s.video_asset_id),
     }
 

@@ -416,6 +416,7 @@ function ShotCard({ shot, lines, job, characters, reload, notify, refreshJobs, z
   const save = () => api.patch(`/shots/${shot.id}`, {
     prompt: form.prompt, refs: form.refs, animate: form.animate, motion_prompt: form.motion_prompt,
     memory: form.memory, overlay_text: form.overlay_text,
+    action: form.action_set ?? null, end_prompt: form.end_prompt ?? "",
   }).then(reload).catch(notify);
   const run = (path: string) => api.post(path).then(refreshJobs).catch(notify);
 
@@ -434,6 +435,7 @@ function ShotCard({ shot, lines, job, characters, reload, notify, refreshJobs, z
             {shot.refs.map((r) => <span key={r} className="chip">{r}</span>)}
             {shot.animate && <span className="chip motion">motion</span>}
             {shot.memory && <span className="chip mem">flashback</span>}
+            {shot.action && <span className="chip fight">fight</span>}
             {shot.placeholder && <span className="chip test" title="Made in Test mode. In GPU mode, Make everything or New pictures replaces it.">test picture</span>}
           </span>
         </div>
@@ -466,9 +468,22 @@ function ShotCard({ shot, lines, job, characters, reload, notify, refreshJobs, z
                 <div className="variants">
                   {assets.filter((a) => a.kind === "image").map((a) => (
                     <img key={a.id} src={a.url} className={shot.selected_images.includes(a.id) ? "picked" : ""}
-                         onClick={() => toggleImage(a.id)} title={`seed ${a.meta.seed ?? ""}`} />
+                         onClick={() => toggleImage(a.id)} title={`${a.meta.pose ? a.meta.pose + " pose · " : ""}seed ${a.meta.seed ?? ""}`} />
                   ))}
                 </div>
+                {assets.some((a) => a.kind === "video") && (<>
+                  <label>Clips for this shot (click "Use" on the best try)</label>
+                  <div className="variants">
+                    {assets.filter((a) => a.kind === "video").map((a) => (
+                      <div key={a.id} className={shot.video_asset_id === a.id ? "picked" : ""}>
+                        <video src={a.url} muted loop playsInline controls preload="metadata" />
+                        <button disabled={shot.video_asset_id === a.id}
+                          onClick={() => api.patch(`/shots/${shot.id}`, { video_asset_id: a.id }).then(reload).catch(notify)}>
+                          {shot.video_asset_id === a.id ? "In use" : "Use"}</button>
+                      </div>
+                    ))}
+                  </div>
+                </>)}
               </>
             )}
             <label>Picture prompt</label>
@@ -490,6 +505,16 @@ function ShotCard({ shot, lines, job, characters, reload, notify, refreshJobs, z
             <label className="check"><input type="checkbox" checked={form.animate} onChange={(e) => setForm({ ...form, animate: e.target.checked })} /> Animate this shot</label>
             {form.animate && (<><label>Motion prompt</label>
               <textarea rows={2} value={form.motion_prompt} onChange={(e) => setForm({ ...form, motion_prompt: e.target.value })} /></>)}
+            <label>Fight / action shot</label>
+            <select value={form.action_set === true ? "yes" : form.action_set === false ? "no" : "auto"}
+              onChange={(e) => setForm({ ...form, action_set: e.target.value === "auto" ? null : e.target.value === "yes" })}>
+              <option value="auto">Auto (from words like punch, kick, sword){shot.action ? ": yes" : ": no"}</option>
+              <option value="yes">Yes: action prompts, fast cuts, punchy camera</option>
+              <option value="no">No</option>
+            </select>
+            <label>End pose (optional, fights): how the move ends. Picture A = start, picture B = end, and the AI clip moves from A to B (needs the Wan 2.2 14B clip model).</label>
+            <textarea rows={2} value={form.end_prompt ?? ""} placeholder="e.g. Yuto's fist lands on the man's jaw, his head snaps sideways, sweat flies, same alley, same lighting"
+              onChange={(e) => setForm({ ...form, end_prompt: e.target.value })} />
             <label className="check"><input type="checkbox" checked={form.memory} onChange={(e) => setForm({ ...form, memory: e.target.checked })} /> Flashback filter</label>
             <label>Text on screen</label>
             <input value={form.overlay_text} onChange={(e) => setForm({ ...form, overlay_text: e.target.value })} />
@@ -575,6 +600,7 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
   const [videoUrls, setVideoUrls] = useState("");
   const [clipMode, setClipMode] = useState<"ai" | "zoom">("ai");
   const [lowVram, setLowVram] = useState(false);
+  const [videoModel, setVideoModel] = useState("5b");
   const [password, setPassword] = useState("");
   const [videoPassword, setVideoPassword] = useState("");
   const [checking, setChecking] = useState(false);
@@ -583,18 +609,19 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
     try {
       const i = await api.get<SystemInfo>("/system");
       setInfo(i); setBackend(i.gen_backend); setUrls(i.comfyui_urls); setVideoUrls(i.comfyui_video_urls);
-      setClipMode(i.clip_mode); setLowVram(i.low_vram);
+      setClipMode(i.clip_mode); setLowVram(i.low_vram); setVideoModel(i.video_model ?? "5b");
     } catch (e) { notify(e); } finally { setChecking(false); }
   }, [notify]);
   useEffect(() => { load(); }, [load]);
   const save = () => api.put("/system/settings", {
     gen_backend: backend, comfyui_urls: urls, comfyui_video_urls: videoUrls, clip_mode: clipMode, low_vram: lowVram,
+    video_model: videoModel,
     // passwords are only sent when you type a new one
     ...(password ? { comfyui_password: password } : {}),
     ...(videoPassword ? { comfyui_video_password: videoPassword } : {}),
   }).then(() => { setPassword(""); setVideoPassword(""); return load(); }).catch(notify);
   const clearPassword = (key: string) => api.put("/system/settings", { [key]: "" }).then(load).catch(notify);
-  const presetRunpod = () => { setBackend("comfyui"); setClipMode("ai"); };
+  const presetRunpod = () => { setBackend("comfyui"); setClipMode("ai"); setVideoModel("14b_smart"); };
   const preset6gb = () => { setBackend("comfyui"); setLowVram(true); setClipMode("zoom"); setVideoUrls(""); };
   return (
     <div className="page">
@@ -626,6 +653,13 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
         <label className="check"><input type="radio" checked={clipMode === "ai"} onChange={() => setClipMode("ai")} />
           AI clips with Wan 2.2 (needs about 12 GB+ VRAM, or a rented GPU)</label>
         {clipMode === "ai" && (<>
+          <label>Clip model</label>
+          <select value={videoModel} onChange={(e) => setVideoModel(e.target.value)}>
+            <option value="14b_smart">Wan 2.2 14B smart: full quality for fights, fast for calm shots (24 GB GPU, recommended)</option>
+            <option value="14b">Wan 2.2 14B full quality for every shot (best, slowest)</option>
+            <option value="14b_fast">Wan 2.2 14B fast 4-step for every shot (cheapest 14B, calmer motion)</option>
+            <option value="5b">Wan 2.2 5B (12 GB+ GPU, weaker at fast action)</option>
+          </select>
           <label>GPU address for clips only (for example your RunPod pod). Empty = same as pictures.</label>
           <input value={videoUrls} onChange={(e) => setVideoUrls(e.target.value)} placeholder="https://abc123-8188.proxy.runpod.net" />
           <label>Password for the clip GPU (the COMFYUI_PASSWORD you set on RunPod)

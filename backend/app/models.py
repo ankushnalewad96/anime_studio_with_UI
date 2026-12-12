@@ -94,6 +94,10 @@ class Shot(Base):
     reuse_of: Mapped[int | None] = mapped_column(Integer, nullable=True)  # reuse another shot's pictures
     min_duration: Mapped[float] = mapped_column(Float, default=0.0)
     notes: Mapped[str] = mapped_column(Text, default="")
+    # Fight / action shot: None = decide from the prompt words (punch, kick, sword...)
+    action: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=None)
+    # Optional end pose: picture B shows how the move ends, and the AI clip moves from A to B
+    end_prompt: Mapped[str] = mapped_column(Text, default="")
     # Chosen pictures (asset ids, shown back to back) and chosen clip
     selected_images: Mapped[list] = mapped_column(JSON, default=list)
     video_asset_id: Mapped[int | None] = mapped_column(ForeignKey("assets.id", ondelete="SET NULL"), nullable=True)

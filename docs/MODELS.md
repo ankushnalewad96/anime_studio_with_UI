@@ -9,6 +9,8 @@ Checked in December 2026. Licenses can change, so check a model's page before yo
 | Pictures + character consistency | **FLUX.2 [klein] 4B** (FP8) | Apache 2.0 | Text-to-image and multi-reference editing in one model; about 8 GB of VRAM |
 | Text encoder for pictures | Qwen3 4B | Apache 2.0 | |
 | Clips (image to video) | **Wan 2.2 TI2V 5B** | Apache 2.0 | 720p, 24 fps, 5 s; runs on 8 GB with offloading, 12 GB+ is comfortable |
+| Fight clips | **Wan 2.2 I2V A14B** (fp8) + start/end frame | Apache 2.0 | Best motion; 832x480, 16 fps, 5 s; 24 GB GPU (rented RTX 4090) |
+| Fast 14B clips | **Wan 2.2 Lightning 4-step LoRAs** (lightx2v) | Apache 2.0 | About 6x faster, calmer motion; used for calm shots in "14B smart" |
 | Text encoder for clips | UMT5-XXL (FP8) | Apache 2.0 | |
 | Voices | **Kokoro 82M** | Apache 2.0 | Runs on the CPU; 27 English voices |
 | Subtitle timing | **faster-whisper** with Whisper `base.en` | MIT | Runs on the CPU |
@@ -34,7 +36,7 @@ Checked in December 2026. Licenses can change, so check a model's page before yo
 - **Qwen-Image-Edit-2511**: stronger multi-character editing (up to 3 references), needs about 20 GB+ VRAM.
   Use it as a custom workflow.
 - **Z-Image-Turbo**: fast text-to-image, but no reference pictures, so weaker for consistent characters.
-- **Wan 2.2 I2V A14B**: higher quality clips, needs much more VRAM and time.
+- **Wan 2.2 I2V A14B**: now built in (Settings, clip model). See FIGHT_SCENES.md.
 - **Chatterbox** (MIT): voice cloning and emotion control, if you want custom voices later.
 
 ## YouTube

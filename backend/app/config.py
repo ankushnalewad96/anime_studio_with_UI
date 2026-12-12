@@ -51,6 +51,16 @@ class Settings(BaseSettings):
     video_frames: int = 121  # 121 frames at 24 fps = 5 seconds
     video_fps: int = 24
     video_steps: int = 20
+    # Which clip model: "5b" (cheap), "14b" (best motion, 24 GB GPU), "14b_smart" (14B; full quality
+    # for fight/action shots, fast 4-step for calm shots), "14b_fast" (14B 4-step for everything).
+    # Can be changed on the Settings page.
+    video_model: str = "5b"
+    # Wan 2.2 14B makes 16 fps clips. 832x480 is its fast size; 1280x720 needs a 48 GB GPU to be quick.
+    video14_width: int = 832
+    video14_height: int = 480
+    video14_frames: int = 81  # 81 frames at 16 fps = 5 seconds
+    video14_fps: int = 16
+    video14_steps: int = 20
 
     # Voice (Kokoro 82M, Apache 2.0) and subtitles (faster-whisper, MIT)
     tts_backend: str = "kokoro"  # or "silent" for tests
