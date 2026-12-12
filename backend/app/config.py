@@ -43,6 +43,13 @@ class Settings(BaseSettings):
     image_width: int = 1536
     image_height: int = 864
     image_steps: int = 4
+    # Picture model: "klein4b" (6 GB PC), "qwen" or "qwen_fast" (Qwen-Image-Edit 2511, 24 GB GPU).
+    image_model: str = "klein4b"
+    qwen_width: int = 1664  # Qwen-Image's own 16:9 size
+    qwen_height: int = 928
+    qwen_steps: int = 20
+    # Sharpen pictures to the video size (1920x1080) with Real-ESRGAN x4plus (BSD-3, 64 MB)
+    upscale: bool = True
 
     # Video model (Wan 2.2 TI2V 5B, Apache 2.0)
     video_workflow: str = "wan22_ti2v_5b"

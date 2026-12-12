@@ -16,6 +16,7 @@ from ..runtime import runtime_value
 from .backends import mock
 from .backends.comfyui import ComfyClient
 from .backends.workflows import (ACTION_NEGATIVE, WAN_NEGATIVE, fill_custom, flux2_klein_graph, load_custom,
+                                 UPSCALE_MODEL, qwen_edit_graph,
                                  wan22_14b_graph, wan22_5b_graph)
 
 DEFAULT_VIDEO_STYLE = (
@@ -161,7 +162,7 @@ def has_placeholder_images(db: Session, shot: Shot) -> bool:
 
 
 def generate_image(db: Session, project: Project, prompt: str, ref_paths: list[Path], folder: str,
-                   seed: int | None, label: str, on_tick=None) -> str:
+                   seed: int | None, label: str, on_tick=None, ref_labels: list[str] | None = None) -> str:
     """Make one picture and return its relative path."""
     s = get_settings()
     seed = seed if seed is not None else random.randint(1, 2**31)
@@ -171,18 +172,34 @@ def generate_image(db: Session, project: Project, prompt: str, ref_paths: list[P
         mock.mock_image(prompt, ref_paths, *image_size(db), out, label=label, seed=seed)
         return rel
     width, height = image_size(db)
+    if image_model(db).startswith("qwen") and is_low_vram(db) and \
+            not str(runtime_value(db, "comfyui_video_urls") or "").strip():
+        raise UserFacingError(
+            "Qwen pictures need a 24 GB GPU. Put your RunPod address under 'GPU address for clips' on the "
+            "Settings page (pictures then use it too), or choose the FLUX.2 klein picture model for your PC.")
     client = comfy_client(db, _server(db, "image"))
     names = [client.upload_image(p) for p in ref_paths]
     wf = s.image_workflow
+    up = upscale_size(db)
+    if up and not wf.startswith("custom:") and \
+            UPSCALE_MODEL not in client.model_files("UpscaleModelLoader", "model_name"):
+        up = None  # the sharpening model isn't downloaded yet: plain size instead of failing
     if wf.startswith("custom:"):
         vals = {"{{PROMPT}}": prompt, "{{SEED}}": seed, "{{WIDTH}}": width, "{{HEIGHT}}": height,
                 "{{STEPS}}": s.image_steps, "{{NEGATIVE}}": ""}
         for i in range(3):
             vals[f"{{{{IMAGE_{i + 1}}}}}"] = names[i] if i < len(names) else (names[0] if names else "")
         graph, out_node = fill_custom(load_custom(wf.split(":", 1)[1]), vals)
+    elif image_model(db).startswith("qwen"):
+        if names and ref_labels:
+            who = ", ".join(f"picture {i + 1} is {n}" for i, n in enumerate(ref_labels[:3]))
+            prompt = (f"New scene. {who[0].upper()}{who[1:]}: keep each person's exact face, hair, glasses, marks and "
+                      f"outfit from their picture. {prompt}")
+        graph, out_node = qwen_edit_graph(prompt, names, width, height, s.qwen_steps, seed,
+                                          fast=image_model(db) == "qwen_fast", upscale_to=up)
     else:
         graph, out_node = flux2_klein_graph(prompt, names, width, height, s.image_steps, seed,
-                                            low_vram=is_low_vram(db))
+                                            low_vram=is_low_vram(db), upscale_to=up)
     files = client.run(graph, out_node, on_tick=on_tick)
     out.write_bytes(files[0][1])
     return rel
@@ -241,18 +258,36 @@ def clip_mode(db: Session) -> str:
     return str(runtime_value(db, "clip_mode") or "ai").strip().lower()
 
 
+def image_model(db: Session) -> str:
+    """klein4b: FLUX.2 [klein] 4B (fits a 6 GB PC). qwen / qwen_fast: Qwen-Image-Edit 2511 (24 GB GPU,
+    much better pictures and faces); it runs on the rented clip GPU when one is set."""
+    v = str(runtime_value(db, "image_model") or "klein4b").strip().lower()
+    return v if v in ("klein4b", "qwen", "qwen_fast") else "klein4b"
+
+
+def upscale_size(db: Session) -> tuple[int, int] | None:
+    """Sharpen pictures to the final video size with Real-ESRGAN (needs its 64 MB model file)."""
+    if not _truthy(runtime_value(db, "upscale")):
+        return None
+    s = get_settings()
+    return (s.out_width, s.out_height)
+
+
 def image_size(db: Session) -> tuple[int, int]:
     s = get_settings()
+    if image_model(db).startswith("qwen"):
+        return s.qwen_width, s.qwen_height
     w, h = s.image_width, s.image_height
-    if is_low_vram(db) and w * h > 1280 * 720:
-        scale = (1280 * 720 / (w * h)) ** 0.5
+    cap = 1536 * 864  # 6 GB cards manage this with the text encoder in normal RAM
+    if is_low_vram(db) and w * h > cap:
+        scale = (cap / (w * h)) ** 0.5
         w, h = int(w * scale) // 16 * 16, int(h * scale) // 16 * 16
     return w, h
 
 
 def server_urls(db: Session, kind: str) -> list[str]:
     raw = ""
-    if kind == "video":
+    if kind == "video" or (kind == "image" and image_model(db).startswith("qwen")):
         raw = str(runtime_value(db, "comfyui_video_urls") or "")
     if not raw.strip():
         raw = str(runtime_value(db, "comfyui_urls") or "")
@@ -300,6 +335,7 @@ def shot_images(db: Session, shot: Shot, count: int = 2, seed: int | None = None
             "Upload or generate it on the Characters page first."
         )
     refs = _master_paths(chars, db)
+    ref_labels = [c.name for c in chars if c.master_asset_id and db.get(Asset, c.master_asset_id)]
     action = is_action(shot)
     extra = f", {IMAGE_ACTION}" if action else ""
     prompt = compose_image_prompt(project, shot.prompt.strip().rstrip(", .") + extra)
@@ -315,7 +351,7 @@ def shot_images(db: Session, shot: Shot, count: int = 2, seed: int | None = None
         else:
             p, sd, label = prompt, base_seed + i * 1000, "ABCDEFGH"[i % 8]
         rel = generate_image(db, project, p, refs, f"projects/{project.id}/ep{ep.number}/shots",
-                             sd, f"Shot {shot.number} · {label}", on_tick)
+                             sd, f"Shot {shot.number} · {label}", on_tick, ref_labels=ref_labels)
         a = Asset(project_id=project.id, kind="image", path=rel, shot_id=shot.id,
                   meta={"seed": sd, "prompt": p, "refs": [c.key for c in chars],
                         "backend": runtime_value(db, "gen_backend"),

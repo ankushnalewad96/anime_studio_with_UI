@@ -78,7 +78,27 @@ WAN22_14B_FILES = [
               "VAELoader", "vae_name", "0.25 GB"),
 ]
 
-WORKFLOW_FILES = {"flux2_klein_4b": FLUX2_KLEIN_FILES, "wan22_ti2v_5b": WAN22_5B_FILES,
+UPSCALE_FILE = ModelFile("upscale_models", "RealESRGAN_x4plus.safetensors",
+                         "https://huggingface.co/Comfy-Org/Real-ESRGAN_repackaged/resolve/main/RealESRGAN_x4plus.safetensors",
+                         "UpscaleModelLoader", "model_name", "0.07 GB")
+
+# Qwen-Image-Edit 2511 (Apache 2.0): much better pictures and character consistency. 24 GB GPU.
+QWEN_EDIT_FILES = [
+    ModelFile("diffusion_models", "qwen_image_edit_2511_fp8mixed.safetensors",
+              "https://huggingface.co/Comfy-Org/Qwen-Image-Edit_ComfyUI/resolve/main/split_files/diffusion_models/qwen_image_edit_2511_fp8mixed.safetensors",
+              "UNETLoader", "unet_name", "20.5 GB"),
+    ModelFile("text_encoders", "qwen_2.5_vl_7b_fp8_scaled.safetensors",
+              "https://huggingface.co/Comfy-Org/HunyuanVideo_1.5_repackaged/resolve/main/split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors",
+              "CLIPLoader", "clip_name", "8.7 GB"),
+    ModelFile("vae", "qwen_image_vae.safetensors",
+              "https://huggingface.co/Comfy-Org/Qwen-Image_ComfyUI/resolve/main/split_files/vae/qwen_image_vae.safetensors",
+              "VAELoader", "vae_name", "0.25 GB"),
+    ModelFile("loras", "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors",
+              "https://huggingface.co/lightx2v/Qwen-Image-Edit-2511-Lightning/resolve/main/Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors",
+              "LoraLoaderModelOnly", "lora_name", "0.8 GB"),
+]
+
+WORKFLOW_FILES = {"flux2_klein_4b": FLUX2_KLEIN_FILES, "qwen_edit_2511": QWEN_EDIT_FILES, "wan22_ti2v_5b": WAN22_5B_FILES,
                   "wan22_i2v_14b": WAN22_14B_FILES}
 
 # Extra things to avoid in fight clips (Wan reads English too).
@@ -99,9 +119,21 @@ def _snap(v: int, step: int) -> int:
     return max(step, int(round(v / step)) * step)
 
 
+UPSCALE_MODEL = "RealESRGAN_x4plus.safetensors"
+
+
+def add_upscale(g: dict, src: list, width: int, height: int) -> list:
+    """Real-ESRGAN x4 (BSD-3) then resize to the final video size: sharper than plain resizing."""
+    g["up_model"] = {"class_type": "UpscaleModelLoader", "inputs": {"model_name": UPSCALE_MODEL}}
+    g["up"] = {"class_type": "ImageUpscaleWithModel", "inputs": {"upscale_model": ["up_model", 0], "image": src}}
+    g["up_size"] = {"class_type": "ImageScale", "inputs": {
+        "image": ["up", 0], "upscale_method": "lanczos", "width": width, "height": height, "crop": "center"}}
+    return ["up_size", 0]
+
+
 def flux2_klein_graph(prompt: str, ref_images: list[str], width: int, height: int,
                       steps: int = 4, seed: int = 0, prefix: str = "anime_studio/img",
-                      low_vram: bool = False) -> tuple[dict, str]:
+                      low_vram: bool = False, upscale_to: tuple[int, int] | None = None) -> tuple[dict, str]:
     """FLUX.2 [klein] 4B distilled. Each reference picture is VAE-encoded and
     chained with ReferenceLatent, as in the official ComfyUI template.
 
@@ -139,8 +171,55 @@ def flux2_klein_graph(prompt: str, ref_images: list[str], width: int, height: in
             "noise": ["noise", 0], "guider": ["guider", 0], "sampler": ["sampler", 0],
             "sigmas": ["sigmas", 0], "latent_image": ["latent", 0]}},
         "decode": {"class_type": "VAEDecode", "inputs": {"samples": ["sample", 0], "vae": ["vae", 0]}},
-        "save": {"class_type": "SaveImage", "inputs": {"images": ["decode", 0], "filename_prefix": prefix}},
     })
+    out = add_upscale(g, ["decode", 0], *upscale_to) if upscale_to else ["decode", 0]
+    g["save"] = {"class_type": "SaveImage", "inputs": {"images": out, "filename_prefix": prefix}}
+    return g, "save"
+
+
+def qwen_edit_graph(prompt: str, ref_images: list[str], width: int, height: int, steps: int = 20,
+                    seed: int = 0, fast: bool = False, prefix: str = "anime_studio/img",
+                    upscale_to: tuple[int, int] | None = None) -> tuple[dict, str]:
+    """Qwen-Image-Edit 2511 (Apache 2.0, 20B) making a new picture from up to 3 reference pictures
+    (the characters' masters), as in the official ComfyUI template but starting from an empty
+    16:9 latent. Needs a 24 GB GPU. fast=True uses the 4-step Lightning LoRA (Apache 2.0)."""
+    width, height = _snap(width, 16), _snap(height, 16)
+    g: dict = {
+        "unet": {"class_type": "UNETLoader", "inputs": {
+            "unet_name": "qwen_image_edit_2511_fp8mixed.safetensors", "weight_dtype": "default"}},
+        "clip": {"class_type": "CLIPLoader", "inputs": {
+            "clip_name": "qwen_2.5_vl_7b_fp8_scaled.safetensors", "type": "qwen_image", "device": "default"}},
+        "vae": {"class_type": "VAELoader", "inputs": {"vae_name": "qwen_image_vae.safetensors"}},
+        "shift": {"class_type": "ModelSamplingAuraFlow", "inputs": {"model": ["unet", 0], "shift": 3.1}},
+        "norm": {"class_type": "CFGNorm", "inputs": {"model": ["shift", 0], "strength": 1.0}},
+    }
+    model = ["norm", 0]
+    if fast:
+        g["lora"] = {"class_type": "LoraLoaderModelOnly", "inputs": {
+            "model": model, "lora_name": "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors",
+            "strength_model": 1.0}}
+        model, steps, cfg = ["lora", 0], 4, 1.0
+    else:
+        cfg = 4.0
+    imgs = {}
+    for i, name in enumerate(ref_images[:3]):
+        g[f"load{i}"] = {"class_type": "LoadImage", "inputs": {"image": name}}
+        imgs[f"image{i + 1}"] = [f"load{i}", 0]
+    g["enc_pos"] = {"class_type": "TextEncodeQwenImageEditPlus", "inputs": {
+        "clip": ["clip", 0], "vae": ["vae", 0], "prompt": prompt, **imgs}}
+    g["enc_neg"] = {"class_type": "TextEncodeQwenImageEditPlus", "inputs": {
+        "clip": ["clip", 0], "vae": ["vae", 0], "prompt": "", **imgs}}
+    g["pos"] = {"class_type": "FluxKontextMultiReferenceLatentMethod", "inputs": {
+        "conditioning": ["enc_pos", 0], "reference_latents_method": "index_timestep_zero"}}
+    g["neg"] = {"class_type": "FluxKontextMultiReferenceLatentMethod", "inputs": {
+        "conditioning": ["enc_neg", 0], "reference_latents_method": "index_timestep_zero"}}
+    g["latent"] = {"class_type": "EmptySD3LatentImage", "inputs": {"width": width, "height": height, "batch_size": 1}}
+    g["ksampler"] = {"class_type": "KSampler", "inputs": {
+        "model": model, "positive": ["pos", 0], "negative": ["neg", 0], "latent_image": ["latent", 0],
+        "seed": seed, "steps": steps, "cfg": cfg, "sampler_name": "euler", "scheduler": "simple", "denoise": 1.0}}
+    g["decode"] = {"class_type": "VAEDecode", "inputs": {"samples": ["ksampler", 0], "vae": ["vae", 0]}}
+    out = add_upscale(g, ["decode", 0], *upscale_to) if upscale_to else ["decode", 0]
+    g["save"] = {"class_type": "SaveImage", "inputs": {"images": out, "filename_prefix": prefix}}
     return g, "save"
 
 

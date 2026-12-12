@@ -153,7 +153,7 @@ rented GPU. You pay per hour only while the pod is running. Check the price on t
 4. Under the template, click **Change Template**, search **ComfyUI**, and pick the official **ComfyUI** template
    by Runpod.
 5. Click **Edit Template**:
-   - **Volume Disk**: `60` GB (room for the clip models).
+   - **Volume Disk**: `80` GB (room for the clip and picture models).
    - Under **Environment Variables**, add two:
      - `COMFYUI_PASSWORD` = a password you make up, at least 12 characters (for example `MySecondFirstYear2026`).
      - `JUPYTER_PASSWORD` = another password you make up.
@@ -161,14 +161,14 @@ rented GPU. You pay per hour only while the pod is running. Check the price on t
 6. Choose **On-Demand**, then click **Deploy On-Demand**. Wait until the pod says **Running**
    (the first start can take 5 to 15 minutes).
 
-**B. Download the clip models (once, about 31 GB, 10 to 20 minutes)**
+**B. Download the clip and picture models (once, about 62 GB, 20 to 30 minutes)**
 
 1. On your pod, click **Connect**, then **Jupyter Lab** (port 8888). Type your `JUPYTER_PASSWORD`.
 2. Click **File → New → Terminal**.
 3. Copy this whole line, paste it in the terminal (right click → Paste), and press **Enter**:
 
    ```
-   cd /workspace && curl -fsSLO https://raw.githubusercontent.com/ankushnalewad96/anime_studio_with_UI/main/comfyui/download_models.py && python3 download_models.py --comfy-dir /workspace/runpod-slim/ComfyUI --only video14
+   cd /workspace && curl -fsSLO https://raw.githubusercontent.com/ankushnalewad96/anime_studio_with_UI/main/comfyui/download_models.py && python3 download_models.py --comfy-dir /workspace/runpod-slim/ComfyUI --only video14,image_qwen
    ```
 
 4. Wait until it says it is done.
@@ -178,7 +178,9 @@ rented GPU. You pay per hour only while the pod is running. Check the price on t
 1. On your pod, click **Connect**, then **HTTP Service [Port 8188]**. A tab opens; copy its address from the top bar.
    It looks like `https://abc123xyz-8188.proxy.runpod.net` (copy only up to `.net`).
 2. In Anime Studio, open **Settings**. Under **Motion shots** click **Use AI clips on a rented GPU**.
-   This picks the clip model **Wan 2.2 14B smart** (full quality for fight shots, fast for calm shots).
+   This picks the clip model **Wan 2.2 14B smart** (full quality for fight shots, fast for calm shots)
+   and the picture model **Qwen-Image-Edit 2511** (much better pictures and faces, made on the pod too).
+   Your PC still makes the voices and edits the video.
    For fights, read [FIGHT_SCENES.md](FIGHT_SCENES.md).
 3. Paste the address into **GPU address for clips only**, type your `COMFYUI_PASSWORD` into
    **Password for the clip GPU**, and click **Save and check**.
@@ -189,7 +191,7 @@ rented GPU. You pay per hour only while the pod is running. Check the price on t
 **D. When you finish: stop the pod**
 
 - On RunPod, click **Stop** on the pod. Stopped pods don't pay for the GPU, but the 40 GB disk costs a little
-  (roughly $0.20 per GB a month, so about $12 a month for 60 GB). The models stay, so next time just click **Start**.
+  (roughly $0.20 per GB a month, so about $16 a month for 80 GB). The models stay, so next time just click **Start**.
 - The address usually stays the same after Start. If Settings says offline, copy the new address again (step C1).
 - Not using it for a while? Click **Terminate** to stop all charges. Next time, repeat A to C.
 

@@ -12,7 +12,7 @@ from app.pipeline.backends import mock
 PACK = Path(__file__).resolve().parents[2] / "episodes" / "ep01" / "production_pack.md"
 
 
-def _fake_real_image(db, project, prompt, ref_paths, folder, seed, label, on_tick=None):
+def _fake_real_image(db, project, prompt, ref_paths, folder, seed, label, on_tick=None, **kw):
     from app import storage
 
     rel, out = storage.new_path(folder, ".png")

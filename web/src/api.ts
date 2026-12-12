@@ -37,7 +37,7 @@ export type AppConfig = { gen_backend: string; clip_mode: "ai" | "zoom"; low_vra
 export type SystemInfo = {
   gen_backend: string; comfyui_urls: string; comfyui_video_urls: string; clip_mode: "ai" | "zoom";
   low_vram: boolean; image_size: string; image_workflow: string; video_workflow: string;
-  tts_backend: string; queue_mode: string; video_model?: string; has_password?: boolean; has_video_password?: boolean;
+  tts_backend: string; queue_mode: string; video_model?: string; image_model?: string; upscale?: boolean; has_password?: boolean; has_video_password?: boolean;
   servers: { url: string; online: boolean; gpu?: string; vram_gb?: number; error?: string; used_for: string[];
              missing_models: { file: string; folder: string; size: string }[] }[];
 };

@@ -10,6 +10,8 @@ Checked in December 2026. Licenses can change, so check a model's page before yo
 | Text encoder for pictures | Qwen3 4B | Apache 2.0 | |
 | Clips (image to video) | **Wan 2.2 TI2V 5B** | Apache 2.0 | 720p, 24 fps, 5 s; runs on 8 GB with offloading, 12 GB+ is comfortable |
 | Fight clips | **Wan 2.2 I2V A14B** (fp8) + start/end frame | Apache 2.0 | Best motion; 832x480, 16 fps, 5 s; 24 GB GPU (rented RTX 4090) |
+| Best pictures (rented GPU) | **Qwen-Image-Edit 2511** (fp8) + Lightning 4-step LoRA | Apache 2.0 | Up to 3 master pictures as references; much better faces and detail; 24 GB GPU |
+| Picture sharpening | **Real-ESRGAN x4plus** | BSD-3 | Upscales every picture to 1920x1080 |
 | Fast 14B clips | **Wan 2.2 Lightning 4-step LoRAs** (lightx2v) | Apache 2.0 | About 6x faster, calmer motion; used for calm shots in "14B smart" |
 | Text encoder for clips | UMT5-XXL (FP8) | Apache 2.0 | |
 | Voices | **Kokoro 82M** | Apache 2.0 | Runs on the CPU; 27 English voices |

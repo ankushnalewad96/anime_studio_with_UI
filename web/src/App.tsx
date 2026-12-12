@@ -601,6 +601,8 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
   const [clipMode, setClipMode] = useState<"ai" | "zoom">("ai");
   const [lowVram, setLowVram] = useState(false);
   const [videoModel, setVideoModel] = useState("5b");
+  const [imageModel, setImageModel] = useState("klein4b");
+  const [upscale, setUpscale] = useState(true);
   const [password, setPassword] = useState("");
   const [videoPassword, setVideoPassword] = useState("");
   const [checking, setChecking] = useState(false);
@@ -610,18 +612,19 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
       const i = await api.get<SystemInfo>("/system");
       setInfo(i); setBackend(i.gen_backend); setUrls(i.comfyui_urls); setVideoUrls(i.comfyui_video_urls);
       setClipMode(i.clip_mode); setLowVram(i.low_vram); setVideoModel(i.video_model ?? "5b");
+      setImageModel(i.image_model ?? "klein4b"); setUpscale(i.upscale ?? true);
     } catch (e) { notify(e); } finally { setChecking(false); }
   }, [notify]);
   useEffect(() => { load(); }, [load]);
   const save = () => api.put("/system/settings", {
     gen_backend: backend, comfyui_urls: urls, comfyui_video_urls: videoUrls, clip_mode: clipMode, low_vram: lowVram,
-    video_model: videoModel,
+    video_model: videoModel, image_model: imageModel, upscale,
     // passwords are only sent when you type a new one
     ...(password ? { comfyui_password: password } : {}),
     ...(videoPassword ? { comfyui_video_password: videoPassword } : {}),
   }).then(() => { setPassword(""); setVideoPassword(""); return load(); }).catch(notify);
   const clearPassword = (key: string) => api.put("/system/settings", { [key]: "" }).then(load).catch(notify);
-  const presetRunpod = () => { setBackend("comfyui"); setClipMode("ai"); setVideoModel("14b_smart"); };
+  const presetRunpod = () => { setBackend("comfyui"); setClipMode("ai"); setVideoModel("14b_smart"); setImageModel("qwen"); };
   const preset6gb = () => { setBackend("comfyui"); setLowVram(true); setClipMode("zoom"); setVideoUrls(""); };
   return (
     <div className="page">
@@ -640,8 +643,16 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
           {info?.has_password && <> · <b>saved</b> <a href="#/settings" onClick={(e) => { e.preventDefault(); clearPassword("comfyui_password"); }}>remove</a></>}</label>
         <input type="password" autoComplete="off" value={password} onChange={(e) => setPassword(e.target.value)}
           placeholder={info?.has_password ? "•••••••• (saved; type to change)" : ""} />
+        <label>Picture model</label>
+        <select value={imageModel} onChange={(e) => setImageModel(e.target.value)}>
+          <option value="qwen">Qwen-Image-Edit 2511: best pictures and faces (runs on the rented GPU, about 1 min each)</option>
+          <option value="qwen_fast">Qwen-Image-Edit 2511 fast 4-step (rented GPU, about 15 s each, a bit less detail)</option>
+          <option value="klein4b">FLUX.2 klein 4B (runs on your 6 GB PC, free, lower quality)</option>
+        </select>
+        <label className="check"><input type="checkbox" checked={upscale} onChange={(e) => setUpscale(e.target.checked)} />
+          Sharpen pictures to full HD (1920 × 1080) with Real-ESRGAN</label>
         <label className="check"><input type="checkbox" checked={lowVram} onChange={(e) => setLowVram(e.target.checked)} />
-          Small GPU (6 to 8 GB): keep the text encoder in normal RAM, pictures at most 1280 × 720</label>
+          Small GPU (6 to 8 GB): keep the text encoder in normal RAM</label>
       </div>
       <div className="card stack">
         <div className="row between wrap">

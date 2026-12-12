@@ -13,7 +13,7 @@ def test_zoom_clip_mode_episode():
         r = c.put("/api/system/settings", json={"clip_mode": "zoom", "low_vram": True})
         assert r.status_code == 200, r.text
         cfg = c.get("/api/config").json()
-        assert cfg["clip_mode"] == "zoom" and cfg["low_vram"] and cfg["image_size"] == "1280x720"
+        assert cfg["clip_mode"] == "zoom" and cfg["low_vram"] and cfg["image_size"] == "1536x864"
         try:
             p = c.post("/api/projects", json={"name": "Low VRAM"}).json()
             eid = c.post(f"/api/projects/{p['id']}/import", files={"file": ("p.md", PACK.read_bytes())}).json()["episode_id"]

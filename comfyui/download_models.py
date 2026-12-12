@@ -4,7 +4,8 @@ Works on Windows, Linux and Mac with plain Python 3 (no extra packages):
 
     python download_models.py --comfy-dir "C:\\ComfyUI"            # pictures + clips
     python download_models.py --comfy-dir /opt/ComfyUI --only image
-    python download_models.py --comfy-dir /workspace/runpod-slim/ComfyUI --only video14   # fights, 24 GB GPU
+    python download_models.py --comfy-dir /workspace/runpod-slim/ComfyUI --only video14      # fights, 24 GB GPU
+    python download_models.py --comfy-dir /workspace/runpod-slim/ComfyUI --only image_qwen   # best pictures
 
 All files are Apache 2.0 licensed (FLUX.2 [klein] 4B, Qwen3 4B text encoder,
 Wan 2.2 TI2V 5B and I2V A14B, lightx2v 4-step LoRAs, UMT5 text encoder),
@@ -23,6 +24,21 @@ MODELS = {
          "https://huggingface.co/Comfy-Org/z_image_turbo/resolve/main/split_files/text_encoders/qwen_3_4b.safetensors"),
         ("vae", "flux2-vae.safetensors",
          "https://huggingface.co/Comfy-Org/flux2-dev/resolve/main/split_files/vae/flux2-vae.safetensors"),
+        ("upscale_models", "RealESRGAN_x4plus.safetensors",
+         "https://huggingface.co/Comfy-Org/Real-ESRGAN_repackaged/resolve/main/RealESRGAN_x4plus.safetensors"),
+    ],
+    # Qwen-Image-Edit 2511: best pictures and faces, 24 GB GPU (about 30 GB). Only with --only image_qwen.
+    "image_qwen": [
+        ("diffusion_models", "qwen_image_edit_2511_fp8mixed.safetensors",
+         "https://huggingface.co/Comfy-Org/Qwen-Image-Edit_ComfyUI/resolve/main/split_files/diffusion_models/qwen_image_edit_2511_fp8mixed.safetensors"),
+        ("text_encoders", "qwen_2.5_vl_7b_fp8_scaled.safetensors",
+         "https://huggingface.co/Comfy-Org/HunyuanVideo_1.5_repackaged/resolve/main/split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors"),
+        ("vae", "qwen_image_vae.safetensors",
+         "https://huggingface.co/Comfy-Org/Qwen-Image_ComfyUI/resolve/main/split_files/vae/qwen_image_vae.safetensors"),
+        ("loras", "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors",
+         "https://huggingface.co/lightx2v/Qwen-Image-Edit-2511-Lightning/resolve/main/Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors"),
+        ("upscale_models", "RealESRGAN_x4plus.safetensors",
+         "https://huggingface.co/Comfy-Org/Real-ESRGAN_repackaged/resolve/main/RealESRGAN_x4plus.safetensors"),
     ],
     "video": [
         ("diffusion_models", "wan2.2_ti2v_5B_fp16.safetensors",
@@ -67,13 +83,17 @@ def download(url: str, dest: Path) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--comfy-dir", required=True, help="Folder that contains ComfyUI's 'models' folder")
-    ap.add_argument("--only", choices=["image", "video", "video14"], help="Download only one set")
+    ap.add_argument("--only", help="Sets to download, comma separated: image, image_qwen, video, video14")
     a = ap.parse_args()
     models_dir = Path(a.comfy_dir) / "models"
     if not models_dir.exists():
         sys.exit(f"Cannot find {models_dir}. Point --comfy-dir at your ComfyUI folder.")
+    only = [x.strip() for x in a.only.split(",")] if a.only else []
+    bad = [x for x in only if x not in MODELS]
+    if bad:
+        sys.exit(f"Unknown set: {', '.join(bad)}. Choose from: {', '.join(MODELS)}")
     for group, files in MODELS.items():
-        if (a.only and group != a.only) or (not a.only and group == "video14"):
+        if (only and group not in only) or (not only and group in ("video14", "image_qwen")):
             continue
         print(f"== {group} models")
         for folder, name, url in files:
