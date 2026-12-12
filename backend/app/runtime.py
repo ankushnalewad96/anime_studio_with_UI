@@ -5,7 +5,9 @@ from sqlalchemy.orm import Session
 from .config import get_settings
 from .models import Setting
 
-EDITABLE = ("gen_backend", "comfyui_urls", "comfyui_video_urls", "clip_mode", "low_vram")
+EDITABLE = ("gen_backend", "comfyui_urls", "comfyui_video_urls", "clip_mode", "low_vram",
+            "comfyui_password", "comfyui_video_password")
+SECRET = ("comfyui_password", "comfyui_video_password")  # never sent back to the browser
 
 
 def runtime_value(db: Session, key: str):

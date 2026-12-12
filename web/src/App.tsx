@@ -575,6 +575,8 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
   const [videoUrls, setVideoUrls] = useState("");
   const [clipMode, setClipMode] = useState<"ai" | "zoom">("ai");
   const [lowVram, setLowVram] = useState(false);
+  const [password, setPassword] = useState("");
+  const [videoPassword, setVideoPassword] = useState("");
   const [checking, setChecking] = useState(false);
   const load = useCallback(async () => {
     setChecking(true);
@@ -587,7 +589,12 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
   useEffect(() => { load(); }, [load]);
   const save = () => api.put("/system/settings", {
     gen_backend: backend, comfyui_urls: urls, comfyui_video_urls: videoUrls, clip_mode: clipMode, low_vram: lowVram,
-  }).then(load).catch(notify);
+    // passwords are only sent when you type a new one
+    ...(password ? { comfyui_password: password } : {}),
+    ...(videoPassword ? { comfyui_video_password: videoPassword } : {}),
+  }).then(() => { setPassword(""); setVideoPassword(""); return load(); }).catch(notify);
+  const clearPassword = (key: string) => api.put("/system/settings", { [key]: "" }).then(load).catch(notify);
+  const presetRunpod = () => { setBackend("comfyui"); setClipMode("ai"); };
   const preset6gb = () => { setBackend("comfyui"); setLowVram(true); setClipMode("zoom"); setVideoUrls(""); };
   return (
     <div className="page">
@@ -602,18 +609,29 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
         <label className="check"><input type="radio" checked={backend === "mock"} onChange={() => setBackend("mock")} /> Test mode (placeholder pictures, no GPU needed)</label>
         <label>ComfyUI address (several? separate with commas)</label>
         <input value={urls} onChange={(e) => setUrls(e.target.value)} placeholder="http://host.docker.internal:8188" />
+        <label>Password for this address (only for a rented GPU that asks for one; leave empty for ComfyUI on your PC)
+          {info?.has_password && <> · <b>saved</b> <a href="#/settings" onClick={(e) => { e.preventDefault(); clearPassword("comfyui_password"); }}>remove</a></>}</label>
+        <input type="password" autoComplete="off" value={password} onChange={(e) => setPassword(e.target.value)}
+          placeholder={info?.has_password ? "•••••••• (saved; type to change)" : ""} />
         <label className="check"><input type="checkbox" checked={lowVram} onChange={(e) => setLowVram(e.target.checked)} />
           Small GPU (6 to 8 GB): keep the text encoder in normal RAM, pictures at most 1280 × 720</label>
       </div>
       <div className="card stack">
-        <b>Motion shots</b>
+        <div className="row between wrap">
+          <b>Motion shots</b>
+          <button onClick={presetRunpod}>Use AI clips on a rented GPU</button>
+        </div>
         <label className="check"><input type="radio" checked={clipMode === "zoom"} onChange={() => setClipMode("zoom")} />
           Zoom/pan effect (no GPU, like CapCut keyframes, follows the motion prompt: push-in, pan, pull back…)</label>
         <label className="check"><input type="radio" checked={clipMode === "ai"} onChange={() => setClipMode("ai")} />
           AI clips with Wan 2.2 (needs about 12 GB+ VRAM, or a rented GPU)</label>
         {clipMode === "ai" && (<>
-          <label>GPU address for clips only (optional, e.g. a rented GPU). Empty = same as pictures.</label>
+          <label>GPU address for clips only (for example your RunPod pod). Empty = same as pictures.</label>
           <input value={videoUrls} onChange={(e) => setVideoUrls(e.target.value)} placeholder="https://abc123-8188.proxy.runpod.net" />
+          <label>Password for the clip GPU (the COMFYUI_PASSWORD you set on RunPod)
+            {info?.has_video_password && <> · <b>saved</b> <a href="#/settings" onClick={(e) => { e.preventDefault(); clearPassword("comfyui_video_password"); }}>remove</a></>}</label>
+          <input type="password" autoComplete="off" value={videoPassword} onChange={(e) => setVideoPassword(e.target.value)}
+            placeholder={info?.has_video_password ? "•••••••• (saved; type to change)" : ""} />
         </>)}
       </div>
       <div className="row gap"><button className="primary" onClick={save}>Save and check</button>

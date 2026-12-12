@@ -135,7 +135,7 @@ def generate_image(db: Session, project: Project, prompt: str, ref_paths: list[P
         mock.mock_image(prompt, ref_paths, *image_size(db), out, label=label, seed=seed)
         return rel
     width, height = image_size(db)
-    client = ComfyClient(_server(db, "image"))
+    client = comfy_client(db, _server(db, "image"))
     names = [client.upload_image(p) for p in ref_paths]
     wf = s.image_workflow
     if wf.startswith("custom:"):
@@ -161,7 +161,7 @@ def generate_clip(db: Session, project: Project, prompt: str, image: Path, folde
     if backend == "mock":
         mock.mock_clip(image, out, s.video_frames / s.video_fps, s.video_fps, s.video_width, s.video_height)
         return rel
-    client = ComfyClient(_server(db, "video"))
+    client = comfy_client(db, _server(db, "video"))
     name = client.upload_image(image)
     wf = s.video_workflow
     if wf.startswith("custom:"):
@@ -214,11 +214,27 @@ def server_urls(db: Session, kind: str) -> list[str]:
     return [u.strip().rstrip("/") for u in raw.split(",") if u.strip()]
 
 
+def server_password(db: Session, url: str) -> str:
+    """Password for one ComfyUI address (RunPod's official template asks for one)."""
+    url = url.rstrip("/")
+    if url in server_urls(db, "video") and str(runtime_value(db, "comfyui_video_urls") or "").strip():
+        return str(runtime_value(db, "comfyui_video_password") or "")
+    return str(runtime_value(db, "comfyui_password") or "")
+
+
+def comfy_client(db: Session, url: str):
+    from .backends.comfyui import ComfyClient
+
+    return ComfyClient(url, password=server_password(db, url))
+
+
 def _server(db: Session, kind: str) -> str:
     from .backends.comfyui import pick_server
 
     urls = server_urls(db, kind)
-    return urls[0] if len(urls) == 1 else pick_server(urls)
+    if len(urls) == 1:
+        return urls[0]
+    return pick_server(urls, {u: server_password(db, u) for u in urls})
 
 
 # ---------------------------------------------------------------------------

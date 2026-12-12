@@ -32,7 +32,10 @@ def _unreachable(url: str) -> ComfyError:
 _rr = itertools.count()
 
 
-def _headers() -> dict[str, str]:
+def _headers(password: str | None = None) -> dict[str, str]:
+    """Headers for one server. A password (e.g. RunPod's COMFYUI_PASSWORD) is sent as a Bearer token."""
+    if password:
+        return {"Authorization": f"Bearer {password}"}
     h = get_settings().comfyui_auth_header
     if h and ":" in h:
         k, v = h.split(":", 1)
@@ -40,15 +43,26 @@ def _headers() -> dict[str, str]:
     return {}
 
 
-def pick_server(urls: list[str] | None = None) -> str:
+def _check_auth(r: requests.Response, url: str) -> None:
+    if r.status_code in (401, 403):
+        raise ComfyError(
+            f"ComfyUI at {url} asks for a password. On the Settings page, type the pod's COMFYUI_PASSWORD "
+            "in the password box under that address, then click Save and check."
+        )
+    if r.status_code == 429:
+        raise ComfyError(f"ComfyUI at {url} got too many wrong passwords. Wait a minute, check the password, and try again.")
+
+
+def pick_server(urls: list[str] | None = None, passwords: dict[str, str] | None = None) -> str:
     """Pick the ComfyUI server with the shortest queue."""
     urls = urls or get_settings().comfyui_url_list
+    passwords = passwords or {}
     if not urls:
         raise ComfyError("No ComfyUI server set. Put its address in COMFYUI_URLS.")
     best, best_len = None, None
     for u in urls:
         try:
-            q = requests.get(f"{u}/queue", headers=_headers(), timeout=5).json()
+            q = requests.get(f"{u}/queue", headers=_headers(passwords.get(u)), timeout=5).json()
             n = len(q.get("queue_running", [])) + len(q.get("queue_pending", []))
             if best_len is None or n < best_len:
                 best, best_len = u, n
@@ -60,16 +74,21 @@ def pick_server(urls: list[str] | None = None) -> str:
 
 
 class ComfyClient:
-    def __init__(self, base_url: str | None = None):
+    def __init__(self, base_url: str | None = None, password: str | None = None):
         self.base = (base_url or pick_server()).rstrip("/")
         self.client_id = uuid.uuid4().hex
+        self.headers = _headers(password)
 
     # -- health ---------------------------------------------------------
     def system_stats(self) -> dict:
-        return requests.get(f"{self.base}/system_stats", headers=_headers(), timeout=10).json()
+        r = requests.get(f"{self.base}/system_stats", headers=self.headers, timeout=10)
+        _check_auth(r, self.base)
+        return r.json()
 
     def model_files(self, node: str, field: str) -> list[str]:
-        info = requests.get(f"{self.base}/object_info/{node}", headers=_headers(), timeout=20).json()
+        r = requests.get(f"{self.base}/object_info/{node}", headers=self.headers, timeout=20)
+        _check_auth(r, self.base)
+        info = r.json()
         try:
             opts = info[node]["input"]["required"][field][0]
             return list(opts) if isinstance(opts, list) else []
@@ -89,9 +108,10 @@ class ComfyClient:
                 f"{self.base}/upload/image",
                 files={"image": (f"{uuid.uuid4().hex[:8]}_{path.name}", f, "image/png")},
                 data={"overwrite": "true", "type": "input"},
-                headers=_headers(),
+                headers=self.headers,
                 timeout=120,
             )
+        _check_auth(r, self.base)
         if r.status_code != 200:
             raise ComfyError(f"Upload failed: {r.status_code} {r.text[:300]}")
         j = r.json()
@@ -101,9 +121,10 @@ class ComfyClient:
         r = requests.post(
             f"{self.base}/prompt",
             json={"prompt": graph, "client_id": self.client_id},
-            headers=_headers(),
+            headers=self.headers,
             timeout=60,
         )
+        _check_auth(r, self.base)
         if r.status_code != 200:
             raise ComfyError(_explain_error(r))
         return r.json()["prompt_id"]
@@ -112,7 +133,7 @@ class ComfyClient:
         timeout_s = timeout_s or get_settings().comfyui_timeout_s
         start = time.time()
         while time.time() - start < timeout_s:
-            r = requests.get(f"{self.base}/history/{prompt_id}", headers=_headers(), timeout=30)
+            r = requests.get(f"{self.base}/history/{prompt_id}", headers=self.headers, timeout=30)
             if r.status_code == 200 and prompt_id in (h := r.json()):
                 entry = h[prompt_id]
                 status = entry.get("status", {})
@@ -143,7 +164,7 @@ class ComfyClient:
                             "subfolder": item.get("subfolder", ""),
                             "type": item.get("type", "output"),
                         },
-                        headers=_headers(),
+                        headers=self.headers,
                         timeout=600,
                     )
                     r.raise_for_status()

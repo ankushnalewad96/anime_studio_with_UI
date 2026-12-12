@@ -65,6 +65,7 @@ Anime Studio sends it jobs over the network.
 - 12 to 16 GB: pictures and clips both work.
 - 24 GB or more: fast.
 - No NVIDIA card (AMD, Intel, or a laptop without a GPU): use **Option C** (rented GPU).
+- Want real moving clips on a 6 GB card: keep pictures on your PC and rent a GPU for clips (**Option C**).
 
 ### Your PC: 6 GB NVIDIA GPU
 
@@ -138,28 +139,59 @@ We use the **portable** ComfyUI, because the app needs to talk to it over the ne
    The first start downloads about 30 GB of models. Watch it with `docker compose logs -f comfyui`.
 4. Open **Settings** in Anime Studio and click **Check again** until it says **online**.
 
-### Option C: Rented GPU (no NVIDIA card needed)
+### Option C: Rented GPU on RunPod (real moving clips)
 
-You pay per hour only while the machine is on. RunPod is used here as an example; Vast.ai and others work the same way.
-Check the current price on their site before you start.
+Use this for AI clips with Wan 2.2. Your own PC keeps making the pictures and voices; only the clips go to the
+rented GPU. You pay per hour only while the pod is running. Check the price on the screen before you start
+(an RTX 4090 was about $0.34 to $0.89 an hour in December 2026).
 
-1. Make an account at https://www.runpod.io and add a little credit.
-2. Click **Deploy** and pick a GPU with **24 GB** (for example an RTX 4090 or RTX 3090).
-3. For the template, pick a **ComfyUI** template. Click **Deploy**.
-4. When it is running, click **Connect** → **Jupyter Lab**. Drag `comfyui\download_models.py` from your PC
-   into the file list, then open **Terminal** and run:
+**A. Make the pod (once)**
+
+1. Go to https://www.runpod.io, sign up, open **Billing** and add a little credit (for example $10).
+2. Click **Pods** on the left, then **Deploy**.
+3. Pick a GPU with **24 GB**: **RTX 4090** (or RTX 3090 / L4 / A5000).
+4. Under the template, click **Change Template**, search **ComfyUI**, and pick the official **ComfyUI** template
+   by Runpod.
+5. Click **Edit Template**:
+   - **Volume Disk**: `40` GB (room for the clip models).
+   - Under **Environment Variables**, add two:
+     - `COMFYUI_PASSWORD` = a password you make up, at least 12 characters (for example `MySecondFirstYear2026`).
+     - `JUPYTER_PASSWORD` = another password you make up.
+   - Click **Set Overrides**.
+6. Choose **On-Demand**, then click **Deploy On-Demand**. Wait until the pod says **Running**
+   (the first start can take 5 to 15 minutes).
+
+**B. Download the clip models (once, about 20 GB, 5 to 15 minutes)**
+
+1. On your pod, click **Connect**, then **Jupyter Lab** (port 8888). Type your `JUPYTER_PASSWORD`.
+2. Click **File → New → Terminal**.
+3. Copy this whole line, paste it in the terminal (right click → Paste), and press **Enter**:
 
    ```
-   python download_models.py --comfy-dir /workspace/ComfyUI
+   cd /workspace && curl -fsSLO https://raw.githubusercontent.com/ankushnalewad96/anime_studio_with_UI/main/comfyui/download_models.py && python3 download_models.py --comfy-dir /workspace/runpod-slim/ComfyUI --only video
    ```
 
-   (If your template keeps ComfyUI in another folder, use that folder.) Restart the pod's ComfyUI after the download.
-5. Click **Connect** again and copy the address for **port 8188**. It looks like
-   `https://abc123xyz-8188.proxy.runpod.net`.
-6. In Anime Studio **Settings**, choose **GPU with ComfyUI**, paste the address, and click **Save and check**.
-7. **Stop the pod** when you finish, or it keeps charging.
+4. Wait until it says it is done.
 
-Anyone who knows that address can use your ComfyUI, so don't share it, and stop the pod when you're done.
+**C. Connect it to Anime Studio**
+
+1. On your pod, click **Connect**, then **HTTP Service [Port 8188]**. A tab opens; copy its address from the top bar.
+   It looks like `https://abc123xyz-8188.proxy.runpod.net` (copy only up to `.net`).
+2. In Anime Studio, open **Settings**. Under **Motion shots** click **Use AI clips on a rented GPU**.
+3. Paste the address into **GPU address for clips only**, type your `COMFYUI_PASSWORD` into
+   **Password for the clip GPU**, and click **Save and check**.
+4. Status should show the pod as **online · NVIDIA GeForce RTX 4090** and **✓ All model files found**.
+   Your PC's ComfyUI still shows for pictures.
+5. Open **Episode 1**, choose shots **1 to 3**, click **Make everything**. Each clip takes a few minutes.
+
+**D. When you finish: stop the pod**
+
+- On RunPod, click **Stop** on the pod. Stopped pods don't pay for the GPU, but the 40 GB disk costs a little
+  (roughly $0.20 per GB a month, so about $8 a month). The models stay, so next time just click **Start**.
+- The address usually stays the same after Start. If Settings says offline, copy the new address again (step C1).
+- Not using it for a while? Click **Terminate** to stop all charges. Next time, repeat A to C.
+
+Keep the password private. Anyone with the address *and* the password can use your pod.
 
 > **Google Colab:** the free tier does not allow running a web server like ComfyUI that another app connects to.
 > It is allowed with paid Colab compute units; run `comfyui/setup_remote_gpu.sh` there.

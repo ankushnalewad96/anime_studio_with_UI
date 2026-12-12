@@ -24,6 +24,8 @@ class Settings(BaseSettings):
     comfyui_urls: str = "http://localhost:8188"
     # Optional extra header for ComfyUI servers behind a login, "Name: value".
     comfyui_auth_header: str = ""
+    comfyui_password: str = ""  # e.g. RunPod's COMFYUI_PASSWORD for the picture server
+    comfyui_video_password: str = ""  # same, for the clip server (COMFYUI_VIDEO_URLS)
     # Optional separate ComfyUI server(s) just for clips (e.g. a rented GPU),
     # while pictures are made on your own PC. Empty = use COMFYUI_URLS.
     comfyui_video_urls: str = ""

@@ -13,7 +13,7 @@ from .config import get_settings
 from .db import get_db
 from .jobs import create_job, run_job
 from .models import Asset, Character, Episode, Job, Line, Project, Short, Shot, Speaker
-from .runtime import EDITABLE, runtime_value, set_runtime_value
+from .runtime import EDITABLE, SECRET, runtime_value, set_runtime_value
 from .services import import_pack
 
 router = APIRouter(prefix="/api")
@@ -49,10 +49,9 @@ def health():
 
 @router.get("/system")
 def system(db: Session = Depends(get_db)):
-    from .pipeline.backends.comfyui import ComfyClient
     from .pipeline.backends.workflows import WORKFLOW_FILES
 
-    from .pipeline.generate import clip_mode, image_size, is_low_vram, server_urls
+    from .pipeline.generate import clip_mode, comfy_client, image_size, is_low_vram, server_urls
 
     s = get_settings()
     w, h = image_size(db)
@@ -67,6 +66,8 @@ def system(db: Session = Depends(get_db)):
         "video_workflow": s.video_workflow,
         "tts_backend": s.tts_backend,
         "queue_mode": s.queue_mode,
+        "has_password": bool(runtime_value(db, "comfyui_password")),
+        "has_video_password": bool(runtime_value(db, "comfyui_video_password")),
         "servers": [],
     }
     if out["gen_backend"] != "comfyui":
@@ -81,7 +82,7 @@ def system(db: Session = Depends(get_db)):
     for url, used_for in roles.items():
         info: dict = {"url": url, "online": False, "missing_models": [], "used_for": used_for}
         try:
-            c = ComfyClient(url)
+            c = comfy_client(db, url)
             stats = c.system_stats()
             dev = (stats.get("devices") or [{}])[0]
             info.update(online=True, gpu=dev.get("name"), vram_gb=round((dev.get("vram_total") or 0) / 2**30, 1),
@@ -112,20 +113,23 @@ class SettingsIn(BaseModel):
     comfyui_video_urls: str | None = None
     clip_mode: str | None = None
     low_vram: bool | None = None
+    comfyui_password: str | None = None
+    comfyui_video_password: str | None = None
 
 
 @router.put("/system/settings")
 def update_settings(body: SettingsIn, db: Session = Depends(get_db)):
     for k in EDITABLE:
         v = getattr(body, k)
-        if v is not None or (k == "comfyui_video_urls" and "comfyui_video_urls" in body.model_fields_set):
+        clearable = k in ("comfyui_video_urls", *SECRET)
+        if v is not None or (clearable and k in body.model_fields_set):
             v = "" if v is None else v
             if k == "gen_backend" and v not in ("comfyui", "mock"):
                 raise HTTPException(400, "gen_backend must be comfyui or mock")
             if k == "clip_mode" and v not in ("ai", "zoom"):
                 raise HTTPException(400, "clip_mode must be ai or zoom")
             set_runtime_value(db, k, v.strip() if isinstance(v, str) else v)
-    return {k: runtime_value(db, k) for k in EDITABLE}
+    return {k: (bool(runtime_value(db, k)) if k in SECRET else runtime_value(db, k)) for k in EDITABLE}
 
 
 @router.get("/voices")
