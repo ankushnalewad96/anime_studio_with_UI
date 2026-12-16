@@ -73,6 +73,27 @@ def pick_server(urls: list[str] | None = None, passwords: dict[str, str] | None 
     return best
 
 
+def combo_options(info: dict, node: str, field: str) -> list[str]:
+    """File names a loader node offers, from /object_info.
+
+    Older nodes list them as ``[[names...], {...}]``. Nodes written for ComfyUI's newer node API
+    (UpscaleModelLoader since ComfyUI 0.4x, for example) send ``["COMBO", {"options": [names...]}]``."""
+    try:
+        inputs = info[node]["input"]
+    except (KeyError, TypeError):
+        return []
+    for group in ("required", "optional"):
+        spec = (inputs.get(group) or {}).get(field)
+        if not spec:
+            continue
+        first = spec[0]
+        if isinstance(first, list):
+            return list(first)
+        if first == "COMBO" and len(spec) > 1 and isinstance(spec[1], dict):
+            return list(spec[1].get("options") or [])
+    return []
+
+
 class ComfyClient:
     def __init__(self, base_url: str | None = None, password: str | None = None):
         self.base = (base_url or pick_server()).rstrip("/")
@@ -88,12 +109,7 @@ class ComfyClient:
     def model_files(self, node: str, field: str) -> list[str]:
         r = requests.get(f"{self.base}/object_info/{node}", headers=self.headers, timeout=20)
         _check_auth(r, self.base)
-        info = r.json()
-        try:
-            opts = info[node]["input"]["required"][field][0]
-            return list(opts) if isinstance(opts, list) else []
-        except (KeyError, IndexError, TypeError):
-            return []
+        return combo_options(r.json(), node, field)
 
     # -- run --------------------------------------------------------------
     def upload_image(self, path: Path) -> str:

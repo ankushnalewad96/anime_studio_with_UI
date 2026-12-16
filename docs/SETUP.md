@@ -156,8 +156,10 @@ rented GPU. You pay per hour only while the pod is running. Check the price on t
    - **Volume Disk**: `80` GB (room for the clip and picture models).
    - Under **Environment Variables**, add two:
      - `COMFYUI_PASSWORD` = a password you make up, at least 12 characters (for example `MySecondFirstYear2026`).
+       The template may already show `COMFYUI_PASSWORD` set to `comfyui_password`. **Change that value** to your
+       own password; everyone who knows the template knows the default.
      - `JUPYTER_PASSWORD` = another password you make up.
-   - Click **Set Overrides**.
+   - Click **Set Overrides** (or **Save**), so your changes are used.
 6. Choose **On-Demand**, then click **Deploy On-Demand**. Wait until the pod says **Running**
    (the first start can take 5 to 15 minutes).
 

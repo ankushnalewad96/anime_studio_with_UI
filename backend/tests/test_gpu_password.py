@@ -41,3 +41,14 @@ def test_wrong_password_message():
     else:
         raise AssertionError("expected an error")
     assert ComfyClient("http://a", password="p").headers["Authorization"] == "Bearer p"
+
+
+def test_model_list_formats():
+    from app.pipeline.backends.comfyui import combo_options
+
+    old = {"UNETLoader": {"input": {"required": {"unet_name": [["a.safetensors"], {}]}}}}
+    new = {"UpscaleModelLoader": {"input": {"required": {
+        "model_name": ["COMBO", {"options": ["RealESRGAN_x4plus.safetensors"]}]}}}}
+    assert combo_options(old, "UNETLoader", "unet_name") == ["a.safetensors"]
+    assert combo_options(new, "UpscaleModelLoader", "model_name") == ["RealESRGAN_x4plus.safetensors"]
+    assert combo_options({}, "UpscaleModelLoader", "model_name") == []
