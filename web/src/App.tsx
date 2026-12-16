@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, AppConfig, Asset, Character, Episode, Job, Line, Project, Shot, Short, Speaker, SystemInfo } from "./api";
+import { api, AppConfig, Asset, Character, Episode, Job, Line, Project, Shot, Short, Speaker, SystemInfo, VoiceOptions, DubRow } from "./api";
 
 // ---------------------------------------------------------------------------
 // Tiny hash router: #/  #/project/1  #/episode/2  #/settings
@@ -138,14 +138,8 @@ function ProjectPage({ id, go, notify, jobs }: { id: number; go: (s: string) => 
       </section>
 
       <section>
-        <h2>2 · Voices</h2>
-        <p className="muted">Kokoro voices (Apache 2.0, free for monetized videos). Changing a voice re-records that speaker's lines next time.</p>
-        <table className="table">
-          <thead><tr><th>Speaker</th><th>Voice</th><th>Speed</th><th>Try it</th></tr></thead>
-          <tbody>
-            {p.speakers.map((s) => <SpeakerRow key={s.id} s={s} voices={voices} notify={notify} />)}
-          </tbody>
-        </table>
+        <h2>2 · Voices and languages</h2>
+        <VoicesSection p={p} voices={voices} reload={load} notify={notify} />
       </section>
 
       <section>
@@ -226,28 +220,84 @@ function AddCharacter({ projectId, reload, notify }: { projectId: number; reload
   );
 }
 
-function SpeakerRow({ s, voices, notify }: { s: Speaker; voices: string[]; notify: (e: unknown) => void }) {
+function VoicesSection({ p, voices, reload, notify }: { p: Project; voices: string[]; reload: () => void; notify: (e: unknown) => void }) {
+  const [opts, setOpts] = useState<VoiceOptions | null>(null);
+  const [lang, setLang] = useState("en");
+  useEffect(() => { api.get<VoiceOptions>("/voice-options").then(setOpts).catch(notify); }, [notify]);
+  if (!opts) return <p>Loading…</p>;
+  const dubLangs = p.languages ?? [];
+  const toggleLang = (code: string) => {
+    const next = dubLangs.includes(code) ? dubLangs.filter((x) => x !== code) : [...dubLangs, code];
+    api.patch(`/projects/${p.id}`, { languages: next }).then(reload).catch(notify);
+  };
+  return (
+    <>
+      <p className="muted">
+        With the voice server on your GPU pod, voices are made by Qwen3-TTS (English, Mandarin) and Indic Parler-TTS
+        (Hindi, Tamil, Telugu, Bengali), with an acting note for every line. Both are Apache 2.0, free for monetized
+        videos. Without it, English uses Kokoro on your PC. Changing a voice re-records that speaker's lines next time.
+      </p>
+      <div className="row gap wrap">
+        <b>Dub this series into:</b>
+        {Object.entries(opts.languages).filter(([c]) => c !== "en").map(([c, name]) => (
+          <label key={c} className="check"><input type="checkbox" checked={dubLangs.includes(c)} onChange={() => toggleLang(c)} /> {name}</label>
+        ))}
+      </div>
+      <div className="tabs">
+        {["en", ...dubLangs].map((c) => (
+          <button key={c} className={lang === c ? "on" : ""} onClick={() => setLang(c)}>{opts.languages[c]}</button>
+        ))}
+      </div>
+      <table className="table">
+        <thead><tr><th>Speaker</th><th>Voice ({opts.languages[lang]})</th><th>Gender</th>{lang === "en" && <th>PC voice (Kokoro) and speed</th>}<th>Try it</th></tr></thead>
+        <tbody>
+          {p.speakers.map((s) => <SpeakerRow key={s.id + lang} s={s} lang={lang} opts={opts} voices={voices} reload={reload} notify={notify} />)}
+        </tbody>
+      </table>
+    </>
+  );
+}
+
+function SpeakerRow({ s, lang, opts, voices, reload, notify }: {
+  s: Speaker; lang: string; opts: VoiceOptions; voices: string[]; reload: () => void; notify: (e: unknown) => void;
+}) {
   const [voice, setVoice] = useState(s.voice);
   const [speed, setSpeed] = useState(s.speed);
   const [url, setUrl] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const current = s.voices?.[lang];
+  const engine = opts.engines[lang];
+  const pool: Record<string, string> = engine === "qwen" ? opts.qwen : (opts.indic[lang] ?? {});
   const save = (v: string, sp: number) => api.patch(`/speakers/${s.id}`, { voice: v, speed: sp }).catch(notify);
+  const setServerVoice = (name: string) =>
+    api.patch(`/speakers/${s.id}`, { voices: { ...(s.voices ?? {}), [lang]: { engine, speaker: name } } }).then(reload).catch(notify);
   return (
     <tr>
       <td><b>{s.name}</b></td>
       <td>
-        <select value={voice} onChange={(e) => { setVoice(e.target.value); save(e.target.value, speed); }}>
-          {voices.map((v) => <option key={v}>{v}</option>)}
+        <select value={current?.speaker ?? ""} onChange={(e) => setServerVoice(e.target.value)}>
+          {engine === "indic" && <option value="">A described {s.gender ?? "male"} voice</option>}
+          {Object.entries(pool).map(([n, g]) => <option key={n} value={n}>{n.replace("_", " ")} ({g})</option>)}
         </select>
       </td>
       <td>
-        <input type="number" step={0.05} min={0.6} max={1.4} value={speed} style={{ width: 70 }}
-               onChange={(e) => setSpeed(+e.target.value)} onBlur={() => save(voice, speed)} />
+        <select value={s.gender ?? "male"} onChange={(e) => api.patch(`/speakers/${s.id}`, { gender: e.target.value }).then(reload).catch(notify)}>
+          <option value="male">male</option><option value="female">female</option>
+        </select>
       </td>
+      {lang === "en" && (
+        <td className="row gap">
+          <select value={voice} onChange={(e) => { setVoice(e.target.value); save(e.target.value, speed); }}>
+            {voices.map((v) => <option key={v}>{v}</option>)}
+          </select>
+          <input type="number" step={0.05} min={0.6} max={1.4} value={speed} style={{ width: 70 }}
+                 onChange={(e) => setSpeed(+e.target.value)} onBlur={() => save(voice, speed)} />
+        </td>
+      )}
       <td className="row gap">
         <button disabled={busy} onClick={async () => {
           setBusy(true);
-          try { const r = await api.post<{ url: string }>(`/speakers/${s.id}/preview`); setUrl(r.url + "?t=" + Date.now()); }
+          try { const r = await api.post<{ url: string }>(`/speakers/${s.id}/preview`, { lang }); setUrl(r.url + "?t=" + Date.now()); }
           catch (e) { notify(e); } finally { setBusy(false); }
         }}>{busy ? "…" : "▶ Preview"}</button>
         {url && <audio src={url} controls autoPlay />}
@@ -302,7 +352,7 @@ function StyleEditor({ p, reload, notify }: { p: Project; reload: () => void; no
 function EpisodePage({ id, go, notify, jobs }: { id: number; go: (s: string) => void; notify: (e: unknown) => void; jobs: JobsCtx }) {
   const [ep, setEp] = useState<Episode | null>(null);
   const [project, setProject] = useState<Project | null>(null);
-  const [tab, setTab] = useState<"shots" | "renders">("shots");
+  const [tab, setTab] = useState<"shots" | "renders" | "languages">("shots");
   const [from, setFrom] = useState(1);
   const [to, setTo] = useState(8);
   const [animate, setAnimate] = useState(true);
@@ -349,6 +399,7 @@ function EpisodePage({ id, go, notify, jobs }: { id: number; go: (s: string) => 
         </div>
         <div className="tabs">
           <button className={tab === "shots" ? "on" : ""} onClick={() => setTab("shots")}>Shots</button>
+          <button className={tab === "languages" ? "on" : ""} onClick={() => setTab("languages")}>Voices & languages</button>
           <button className={tab === "renders" ? "on" : ""} onClick={() => setTab("renders")}>Videos & Shorts ({ep.renders.length})</button>
         </div>
       </div>
@@ -388,6 +439,8 @@ function EpisodePage({ id, go, notify, jobs }: { id: number; go: (s: string) => 
             ))}
           </div>
         </>
+      ) : tab === "languages" ? (
+        <LanguagesTab ep={ep} project={project} from={from} to={to} notify={notify} jobs={jobs} />
       ) : (
         <RendersTab ep={ep} notify={notify} refreshJobs={jobs.refresh} reload={load}
                     renderJobs={jobs.jobs.filter((j) => j.episode_id === ep.id && j.type.startsWith("render"))} />
@@ -526,6 +579,80 @@ function ShotCard({ shot, lines, job, characters, reload, notify, refreshJobs, z
   );
 }
 
+function LanguagesTab({ ep, project, from, to, notify, jobs }: {
+  ep: Episode; project: Project | null; from: number; to: number; notify: (e: unknown) => void; jobs: JobsCtx;
+}) {
+  const [opts, setOpts] = useState<VoiceOptions | null>(null);
+  const [lang, setLang] = useState("en");
+  const [rows, setRows] = useState<DubRow[]>([]);
+  useEffect(() => { api.get<VoiceOptions>("/voice-options").then(setOpts).catch(notify); }, [notify]);
+  const load = useCallback(() => api.get<DubRow[]>(`/episodes/${ep.id}/dubs?lang=${lang}`).then(setRows).catch(notify), [ep.id, lang, notify]);
+  const doneJobs = jobs.jobs.filter((j) => j.episode_id === ep.id && j.status === "done" &&
+    ["translate", "voices"].includes(j.type)).length;
+  useEffect(() => { load(); }, [load, doneJobs]);
+  const langs = ["en", ...(project?.languages ?? [])];
+  const range = { shot_from: from, shot_to: to, lang };
+  const run = (path: string, body: unknown) => api.post(path, body).then(jobs.refresh).catch(notify);
+  const busy = jobs.jobs.some((j) => j.episode_id === ep.id && ["translate", "voices", "dub", "dub_track"].includes(j.type) &&
+    (j.status === "queued" || j.status === "running"));
+  if (!opts) return <p>Loading…</p>;
+  const shown = rows.filter((r) => r.shot_number >= from && r.shot_number <= to);
+  return (
+    <div className="stack">
+      {langs.length === 1 && <p className="muted">Pick dub languages on the series page (Voices and languages).</p>}
+      <div className="tabs">
+        {langs.map((c) => <button key={c} className={lang === c ? "on" : ""} onClick={() => setLang(c)}>{opts.languages[c]}</button>)}
+      </div>
+      <div className="card row gap wrap">
+        <b>Shots {from} to {to}</b>
+        {lang === "en" ? (<>
+          <button disabled={busy} onClick={() => run(`/episodes/${ep.id}/translate`, { ...range, redo: true })}>✍ Write acting notes</button>
+          <button disabled={busy} onClick={() => run(`/episodes/${ep.id}/voices`, { ...range, redo: true })}>🎙 Record English voices again</button>
+        </>) : (<>
+          <button className="primary" disabled={busy} onClick={() => run(`/episodes/${ep.id}/dub`, { shot_from: from, shot_to: to, langs: [lang] })}>
+            ▶ Make the {opts.languages[lang]} version</button>
+          <button disabled={busy} onClick={() => run(`/episodes/${ep.id}/translate`, { ...range, redo: true })}>Translate again</button>
+          <button disabled={busy} onClick={() => run(`/episodes/${ep.id}/voices`, { ...range, redo: true })}>Record again</button>
+          <button disabled={busy} onClick={() => run(`/episodes/${ep.id}/render`, range)}>Edit video only</button>
+        </>)}
+        {busy && <span className="muted">⏳ working… (see Jobs)</span>}
+      </div>
+      <p className="muted">
+        {lang === "en" ? "Acting notes tell the voice how to say each line." :
+          "The translation is a first draft from Qwen3. If you can, ask a native speaker to check it; your edits are kept. " +
+          "The result: a video with its own subtitles, plus an audio file for YouTube Studio → Languages → Add dub."}
+      </p>
+      <table className="table dubs">
+        <thead><tr><th>Shot</th><th>Who</th>{lang !== "en" && <th>English</th>}<th>{opts.languages[lang]}</th><th>Acting note</th><th>Voice</th></tr></thead>
+        <tbody>{shown.map((r) => <DubRowView key={r.line_id + lang + r.text + r.emotion} r={r} lang={lang} reload={load} notify={notify} />)}</tbody>
+      </table>
+    </div>
+  );
+}
+
+function DubRowView({ r, lang, reload, notify }: { r: DubRow; lang: string; reload: () => void; notify: (e: unknown) => void }) {
+  const [text, setText] = useState(r.text);
+  const [emotion, setEmotion] = useState(r.emotion);
+  const save = () => {
+    const body: Record<string, string> = {};
+    if (text !== r.text) body.text = text;
+    if (emotion !== r.emotion) body.emotion = emotion;
+    if (Object.keys(body).length) api.patch(`/lines/${r.line_id}/dub/${lang}`, body).then(reload).catch(notify);
+  };
+  return (
+    <tr>
+      <td>{r.shot_number}</td>
+      <td>{r.speaker}</td>
+      {lang !== "en" && <td className="muted">{r.source}</td>}
+      <td><textarea rows={2} value={text} onChange={(e) => setText(e.target.value)} onBlur={save} />{r.edited && <span className="chip">edited</span>}</td>
+      <td><input value={emotion} placeholder="e.g. tired, quiet" onChange={(e) => setEmotion(e.target.value)} onBlur={save} /></td>
+      <td>{r.audio_url ? <audio src={r.audio_url} controls preload="none" /> : <span className="muted">not recorded</span>}</td>
+    </tr>
+  );
+}
+
+const LANG_NAMES: Record<string, string> = { en: "English", zh: "Mandarin", hi: "Hindi", ta: "Tamil", te: "Telugu", bn: "Bengali" };
+
 function RendersTab({ ep, notify, refreshJobs, reload, renderJobs }: {
   ep: Episode; notify: (e: unknown) => void; refreshJobs: () => void; reload: () => void; renderJobs: Job[];
 }) {
@@ -547,12 +674,16 @@ function RendersTab({ ep, notify, refreshJobs, reload, renderJobs }: {
       <div className="renders">
         {ep.renders.map((r) => (
           <div key={r.id} className="card render">
-            <video src={r.url} controls preload="metadata" className={r.meta.format === "9:16" ? "portrait" : ""} />
+            {r.meta.format === "audio" ? <audio src={r.url} controls preload="none" /> :
+              <video src={r.url} controls preload="metadata" className={r.meta.format === "9:16" ? "portrait" : ""} />}
             <div>
-              <b>{r.meta.format === "9:16" ? `Short: ${r.meta.title ?? ""}` : `Episode, shots ${r.meta.shots?.[0]}–${r.meta.shots?.[1]}`}</b>
+              <b>{r.meta.format === "9:16" ? `Short: ${r.meta.title ?? ""}` : r.meta.format === "audio"
+                ? `YouTube dub track (${LANG_NAMES[r.meta.lang] ?? r.meta.lang}), shots ${r.meta.shots?.[0]}–${r.meta.shots?.[1]}`
+                : `Episode, shots ${r.meta.shots?.[0]}–${r.meta.shots?.[1]}`}</b>
+              {r.meta.lang && r.meta.lang !== "en" && <span className="chip">{LANG_NAMES[r.meta.lang] ?? r.meta.lang}</span>}
               <div className="muted">{r.meta.duration}s · {new Date(r.created_at).toLocaleString()}</div>
               <div className="row gap">
-                <a href={r.url} download>⬇ Video</a>
+                <a href={r.url} download>{r.meta.format === "audio" ? "⬇ Audio track (.m4a)" : "⬇ Video"}</a>
                 {r.meta.srt && <a href={`/files/${r.meta.srt}`} download>⬇ Subtitles (.srt)</a>}
               </div>
               {r.meta.format !== "9:16" && r.meta.chapters?.length > 0 && (
@@ -605,6 +736,8 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
   const [upscale, setUpscale] = useState(true);
   const [password, setPassword] = useState("");
   const [videoPassword, setVideoPassword] = useState("");
+  const [voiceUrl, setVoiceUrl] = useState("");
+  const [voicePassword, setVoicePassword] = useState("");
   const [checking, setChecking] = useState(false);
   const load = useCallback(async () => {
     setChecking(true);
@@ -612,17 +745,18 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
       const i = await api.get<SystemInfo>("/system");
       setInfo(i); setBackend(i.gen_backend); setUrls(i.comfyui_urls); setVideoUrls(i.comfyui_video_urls);
       setClipMode(i.clip_mode); setLowVram(i.low_vram); setVideoModel(i.video_model ?? "5b");
-      setImageModel(i.image_model ?? "klein4b"); setUpscale(i.upscale ?? true);
+      setImageModel(i.image_model ?? "klein4b"); setUpscale(i.upscale ?? true); setVoiceUrl(i.voice_url ?? "");
     } catch (e) { notify(e); } finally { setChecking(false); }
   }, [notify]);
   useEffect(() => { load(); }, [load]);
   const save = () => api.put("/system/settings", {
     gen_backend: backend, comfyui_urls: urls, comfyui_video_urls: videoUrls, clip_mode: clipMode, low_vram: lowVram,
-    video_model: videoModel, image_model: imageModel, upscale,
+    video_model: videoModel, image_model: imageModel, upscale, voice_url: voiceUrl,
+    ...(voicePassword ? { voice_password: voicePassword } : {}),
     // passwords are only sent when you type a new one
     ...(password ? { comfyui_password: password } : {}),
     ...(videoPassword ? { comfyui_video_password: videoPassword } : {}),
-  }).then(() => { setPassword(""); setVideoPassword(""); return load(); }).catch(notify);
+  }).then(() => { setPassword(""); setVideoPassword(""); setVoicePassword(""); return load(); }).catch(notify);
   const clearPassword = (key: string) => api.put("/system/settings", { [key]: "" }).then(load).catch(notify);
   const presetRunpod = () => { setBackend("comfyui"); setClipMode("ai"); setVideoModel("14b_smart"); setImageModel("qwen"); };
   const preset6gb = () => { setBackend("comfyui"); setLowVram(true); setClipMode("zoom"); setVideoUrls(""); };
@@ -678,6 +812,26 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
           <input type="password" autoComplete="off" value={videoPassword} onChange={(e) => setVideoPassword(e.target.value)}
             placeholder={info?.has_video_password ? "•••••••• (saved; type to change)" : ""} />
         </>)}
+      </div>
+      <div className="card stack">
+        <b>Voices and languages</b>
+        <div className="muted">The voice server runs on your GPU pod (see the setup guide). It makes emotional voices in English,
+          Mandarin, Hindi, Tamil, Telugu and Bengali, and translates the script. Empty = English voices with Kokoro on this PC.</div>
+        <label>Voice server address</label>
+        <input value={voiceUrl} onChange={(e) => setVoiceUrl(e.target.value)} placeholder="https://abc123-8000.proxy.runpod.net" />
+        <label>Voice server password (the pod's COMFYUI_PASSWORD, unless you set VOICE_PASSWORD)
+          {info?.has_voice_password && <> · <b>saved</b> <a href="#/settings" onClick={(e) => { e.preventDefault(); clearPassword("voice_password"); }}>remove</a></>}</label>
+        <input type="password" autoComplete="off" value={voicePassword} onChange={(e) => setVoicePassword(e.target.value)}
+          placeholder={info?.has_voice_password ? "•••••••• (saved; type to change)" : ""} />
+        {info?.voice_server && (
+          <div className={`server ${info.voice_server.online ? "ok" : "bad"}`}>
+            {info.voice_server.online
+              ? `online · ${info.voice_server.gpu} · voices: ${(info.voice_server.engines ?? []).join(" + ")}`
+              : `offline (${info.voice_server.error})`}
+            {info.voice_server.online && !(info.voice_server.engines ?? []).includes("indic") &&
+              <div>⚠ Indian-language voices are not running. Check HF_TOKEN on the pod (see the setup guide).</div>}
+          </div>
+        )}
       </div>
       <div className="row gap"><button className="primary" onClick={save}>Save and check</button>
         <button onClick={load} disabled={checking}>{checking ? "Checking…" : "Check again"}</button></div>

@@ -44,11 +44,15 @@ def character(db: Session, c: Character) -> dict:
 
 
 def speaker(s: Speaker) -> dict:
-    return {"id": s.id, "name": s.name, "voice": s.voice, "speed": s.speed}
+    from .pipeline.dub import LANGUAGES, gender_of, voice_for
+
+    return {"id": s.id, "name": s.name, "voice": s.voice, "speed": s.speed, "gender": gender_of(s, s.name),
+            "voices": {lang: voice_for(s, s.name, lang) for lang in LANGUAGES}}
 
 
 def project(db: Session, p: Project, full: bool = True) -> dict:
-    d = {"id": p.id, "name": p.name, "style_suffix": p.style_suffix, "video_style": p.video_style}
+    d = {"id": p.id, "name": p.name, "style_suffix": p.style_suffix, "video_style": p.video_style,
+         "languages": p.languages or []}
     if full:
         d["characters"] = [character(db, c) for c in p.characters]
         d["speakers"] = [speaker(s) for s in p.speakers]
@@ -72,7 +76,7 @@ def shot(db: Session, s: Shot) -> dict:
 
 def line(db: Session, ln: Line) -> dict:
     return {"id": ln.id, "shot_number": ln.shot_number, "order": ln.order, "speaker": ln.speaker,
-            "kind": ln.kind, "text": ln.text, "duration": ln.duration,
+            "kind": ln.kind, "text": ln.text, "duration": ln.duration, "emotion": ln.emotion or "",
             "audio_url": _asset_url(db, ln.audio_asset_id)}
 
 

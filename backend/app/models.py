@@ -26,6 +26,8 @@ class Project(Base):
     name: Mapped[str] = mapped_column(String(200))
     style_suffix: Mapped[str] = mapped_column(Text, default="")
     video_style: Mapped[str] = mapped_column(Text, default="")
+    # Dub languages besides English, e.g. ["zh", "hi", "ta", "te", "bn"]
+    languages: Mapped[list] = mapped_column(JSON, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
     characters: Mapped[list["Character"]] = relationship(back_populates="project", cascade="all, delete-orphan")
@@ -54,6 +56,9 @@ class Speaker(Base):
     name: Mapped[str] = mapped_column(String(100))
     voice: Mapped[str] = mapped_column(String(100), default="am_michael")
     speed: Mapped[float] = mapped_column(Float, default=1.0)
+    gender: Mapped[str] = mapped_column(String(10), default="")  # male | female
+    # Voice per language on the voice server: {"en": {"engine": "qwen", "speaker": "Aiden"}, "hi": {...}}
+    voices: Mapped[dict] = mapped_column(JSON, default=dict)
 
     project: Mapped[Project] = relationship(back_populates="speakers")
 
@@ -117,8 +122,25 @@ class Line(Base):
     audio_asset_id: Mapped[int | None] = mapped_column(ForeignKey("assets.id", ondelete="SET NULL"), nullable=True)
     duration: Mapped[float] = mapped_column(Float, default=0.0)
     words: Mapped[list] = mapped_column(JSON, default=list)  # [{w, start, end}] from Whisper
+    emotion: Mapped[str] = mapped_column(Text, default="")  # acting note, e.g. "tired, quiet"
 
     episode: Mapped[Episode] = relationship(back_populates="lines")
+    dubs: Mapped[list["LineDub"]] = relationship(back_populates="line", cascade="all, delete-orphan")
+
+
+class LineDub(Base):
+    """One line translated and voiced in another language."""
+    __tablename__ = "line_dubs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    line_id: Mapped[int] = mapped_column(ForeignKey("lines.id", ondelete="CASCADE"), index=True)
+    lang: Mapped[str] = mapped_column(String(10))
+    text: Mapped[str] = mapped_column(Text, default="")
+    emotion: Mapped[str] = mapped_column(Text, default="")
+    edited: Mapped[bool] = mapped_column(Boolean, default=False)  # changed by hand: translation keeps it
+    audio_asset_id: Mapped[int | None] = mapped_column(ForeignKey("assets.id", ondelete="SET NULL"), nullable=True)
+    duration: Mapped[float] = mapped_column(Float, default=0.0)
+
+    line: Mapped[Line] = relationship(back_populates="dubs")
 
 
 class Short(Base):

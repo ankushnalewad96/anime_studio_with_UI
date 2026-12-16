@@ -74,6 +74,9 @@ def system(db: Session = Depends(get_db)):
         "tts_backend": s.tts_backend,
         "queue_mode": s.queue_mode,
         "has_password": bool(runtime_value(db, "comfyui_password")),
+        "voice_url": runtime_value(db, "voice_url") or "",
+        "has_voice_password": bool(runtime_value(db, "voice_password")),
+        "voice_server": _voice_status(db),
         "has_video_password": bool(runtime_value(db, "comfyui_video_password")),
         "servers": [],
     }
@@ -107,6 +110,17 @@ def system(db: Session = Depends(get_db)):
     return out
 
 
+def _voice_status(db: Session) -> dict:
+    from .pipeline.dub import health
+
+    if not runtime_value(db, "voice_url"):
+        return {"online": False, "error": "not set: English voices use Kokoro on your PC"}
+    try:
+        return {"online": True, **health(db)}
+    except Exception as e:  # noqa: BLE001
+        return {"online": False, "error": str(e)[:200]}
+
+
 @router.get("/config")
 def config(db: Session = Depends(get_db)):
     """Current settings without contacting any GPU server (fast)."""
@@ -128,13 +142,15 @@ class SettingsIn(BaseModel):
     video_model: str | None = None
     image_model: str | None = None
     upscale: bool | None = None
+    voice_url: str | None = None
+    voice_password: str | None = None
 
 
 @router.put("/system/settings")
 def update_settings(body: SettingsIn, db: Session = Depends(get_db)):
     for k in EDITABLE:
         v = getattr(body, k)
-        clearable = k in ("comfyui_video_urls", *SECRET)
+        clearable = k in ("comfyui_video_urls", "voice_url", *SECRET)
         if v is not None or (clearable and k in body.model_fields_set):
             v = "" if v is None else v
             if k == "gen_backend" and v not in ("comfyui", "mock"):
@@ -163,6 +179,7 @@ class ProjectIn(BaseModel):
     name: str | None = None
     style_suffix: str | None = None
     video_style: str | None = None
+    languages: list[str] | None = None  # dub languages, e.g. ["zh", "hi"]
 
 
 @router.get("/projects")
@@ -187,6 +204,8 @@ def get_project(pid: int, db: Session = Depends(get_db)):
 def update_project(pid: int, body: ProjectIn, db: Session = Depends(get_db)):
     p = _get(db, Project, pid)
     for k, v in body.model_dump(exclude_none=True).items():
+        if k == "languages":
+            v = [_lang(x) for x in v if x != "en"]
         setattr(p, k, v)
     db.commit()
     return ser.project(db, p)
@@ -291,6 +310,8 @@ class SpeakerIn(BaseModel):
     name: str | None = None
     voice: str | None = None
     speed: float | None = None
+    gender: str | None = None
+    voices: dict | None = None  # {"hi": {"speaker": "Rohit"}, ...}
 
 
 @router.post("/projects/{pid}/speakers")
@@ -308,27 +329,58 @@ def update_speaker(sid: int, body: SpeakerIn, db: Session = Depends(get_db)):
     changed = body.model_dump(exclude_none=True)
     for k, v in changed.items():
         setattr(s, k, v)
-    if "voice" in changed or "speed" in changed:  # old recordings no longer match
+    if "voice" in changed or "speed" in changed or "gender" in changed or "voices" in changed:
+        # old recordings no longer match: forget them so 'Make voices' records them again
+        changed_langs = None if "voice" in changed or "speed" in changed or "gender" in changed \
+            else set((body.voices or {}).keys())
         for ep in s.project.episodes:
             for ln in ep.lines:
-                if ln.speaker == s.name:
+                if ln.speaker != s.name:
+                    continue
+                if changed_langs is None or "en" in changed_langs:
                     ln.audio_asset_id, ln.duration, ln.words = None, 0.0, []
+                for d in ln.dubs:
+                    if changed_langs is None or d.lang in changed_langs:
+                        d.audio_asset_id, d.duration = None, 0.0
     db.commit()
     return ser.speaker(s)
 
 
 class PreviewIn(BaseModel):
-    text: str = "At thirty years old, I died on the last train home."
+    text: str = ""
+    lang: str = "en"
+    emotion: str = ""
+
+
+PREVIEW_TEXT = {
+    "en": "At thirty years old, I died on the last train home.",
+    "zh": "三十岁那年，我死在了回家的末班车上。",
+    "hi": "तीस साल की उम्र में, मैं घर जाने वाली आखिरी ट्रेन में मर गया।",
+    "ta": "முப்பது வயதில், வீட்டுக்குப் போகும் கடைசி ரயிலில் நான் இறந்தேன்.",
+    "te": "ముప్పై ఏళ్ల వయసులో, ఇంటికి వెళ్ళే చివరి రైలులో నేను చనిపోయాను.",
+    "bn": "তিরিশ বছর বয়সে, বাড়ি ফেরার শেষ ট্রেনে আমি মারা গেলাম।",
+}
 
 
 @router.post("/speakers/{sid}/preview")
 def preview_voice(sid: int, body: PreviewIn, db: Session = Depends(get_db)):
-    from .pipeline.voice import synthesize
+    from .pipeline.voice import synthesize_line
 
     s = _get(db, Speaker, sid)
     rel, out = storage.new_path("previews", ".wav")
-    synthesize(body.text[:300], s.voice, s.speed, out)
+    text = (body.text or PREVIEW_TEXT.get(body.lang, PREVIEW_TEXT["en"]))[:300]
+    synthesize_line(db, text, body.lang, s, s.name, body.emotion, out)
     return {"url": storage.url(rel)}
+
+
+@router.get("/voice-options")
+def voice_options():
+    from .pipeline.dub import INDIC_SPEAKERS, LANGUAGES, QWEN_SPEAKERS
+    from .pipeline.voice import KOKORO_VOICES
+
+    return {"languages": {k: v[0] for k, v in LANGUAGES.items()},
+            "engines": {k: v[1] for k, v in LANGUAGES.items()},
+            "qwen": QWEN_SPEAKERS, "indic": INDIC_SPEAKERS, "kokoro": KOKORO_VOICES}
 
 
 # ---------------------------------------------------------------------------
@@ -447,6 +499,7 @@ class RangeIn(BaseModel):
     redo: bool = False
     redo_images: bool = False  # replace pictures that already exist (e.g. test-mode placeholders)
     animate: bool = True
+    lang: str = "en"
 
 
 def _numbers(ep: Episode, body: RangeIn | None) -> list[int]:
@@ -465,15 +518,103 @@ def _numbers(ep: Episode, body: RangeIn | None) -> list[int]:
 def make_voices(eid: int, body: RangeIn | None = None, db: Session = Depends(get_db)):
     ep = _get(db, Episode, eid)
     return ser.job(create_job(db, "voices", {"episode_id": ep.id, "shot_numbers": _numbers(ep, body),
-                                             "redo": bool(body and body.redo)},
+                                             "redo": bool(body and body.redo), "lang": body.lang if body else "en"},
                               project_id=ep.project_id, episode_id=ep.id))
 
 
 @router.post("/episodes/{eid}/render")
 def render_episode(eid: int, body: RangeIn | None = None, db: Session = Depends(get_db)):
     ep = _get(db, Episode, eid)
-    return ser.job(create_job(db, "render_episode", {"episode_id": ep.id, "shot_numbers": _numbers(ep, body)},
+    return ser.job(create_job(db, "render_episode", {"episode_id": ep.id, "shot_numbers": _numbers(ep, body),
+                                                     "lang": body.lang if body else "en"},
                               project_id=ep.project_id, episode_id=ep.id))
+
+
+def _lang(code: str) -> str:
+    from .pipeline.dub import LANGUAGES
+
+    if code not in LANGUAGES:
+        raise HTTPException(400, f"Unknown language {code}. Choose from {', '.join(LANGUAGES)}")
+    return code
+
+
+@router.post("/episodes/{eid}/translate")
+def translate_episode(eid: int, body: RangeIn, db: Session = Depends(get_db)):
+    ep = _get(db, Episode, eid)
+    return ser.job(create_job(db, "translate", {"episode_id": ep.id, "shot_numbers": _numbers(ep, body),
+                                                "lang": _lang(body.lang), "redo": body.redo},
+                              project_id=ep.project_id, episode_id=ep.id))
+
+
+class DubIn(RangeIn):
+    langs: list[str] = []
+    retranslate: bool = False
+    revoice: bool = False
+
+
+@router.post("/episodes/{eid}/dub")
+def dub_episode(eid: int, body: DubIn, db: Session = Depends(get_db)):
+    """One click per language: translate, record the voices, make the video and the YouTube audio track."""
+    ep = _get(db, Episode, eid)
+    langs = [_lang(x) for x in (body.langs or ep.project.languages or []) if x != "en"]
+    if not langs:
+        raise HTTPException(400, "Pick at least one dub language")
+    return ser.job(create_job(db, "dub", {"episode_id": ep.id, "shot_numbers": _numbers(ep, body), "langs": langs,
+                                          "retranslate": body.retranslate, "revoice": body.revoice},
+                              project_id=ep.project_id, episode_id=ep.id))
+
+
+@router.get("/episodes/{eid}/dubs")
+def episode_dubs(eid: int, lang: str, db: Session = Depends(get_db)):
+    from .models import LineDub
+
+    ep = _get(db, Episode, eid)
+    lines = [ln for ln in ep.lines if ln.kind == "voice"]
+    dubs = {d.line_id: d for d in db.query(LineDub).filter(LineDub.lang == lang,
+                                                           LineDub.line_id.in_([ln.id for ln in lines]))}
+    out = []
+    for ln in lines:
+        d = dubs.get(ln.id)
+        aid = (d.audio_asset_id if d else None) if lang != "en" else ln.audio_asset_id
+        a = db.get(Asset, aid) if aid else None
+        out.append({"line_id": ln.id, "shot_number": ln.shot_number, "speaker": ln.speaker, "source": ln.text,
+                    "text": ln.text if lang == "en" else (d.text if d else ""),
+                    "emotion": (ln.emotion if lang == "en" else (d.emotion if d else "")) or "",
+                    "edited": bool(d and d.edited), "audio_url": storage.url(a.path) if a else None})
+    return out
+
+
+class DubEditIn(BaseModel):
+    text: str | None = None
+    emotion: str | None = None
+
+
+@router.patch("/lines/{lid}/dub/{lang}")
+def edit_dub(lid: int, lang: str, body: DubEditIn, db: Session = Depends(get_db)):
+    """Change a translated line or its acting note by hand. Translation keeps your version."""
+    from .models import LineDub
+
+    ln = _get(db, Line, lid)
+    _lang(lang)
+    if lang == "en":
+        if body.emotion is not None and body.emotion != ln.emotion:
+            ln.emotion = body.emotion
+            ln.audio_asset_id, ln.duration, ln.words = None, 0.0, []
+        if body.text is not None and body.text != ln.text:
+            ln.text = body.text
+            ln.audio_asset_id, ln.duration, ln.words = None, 0.0, []
+        db.commit()
+        return {"ok": True}
+    d = db.query(LineDub).filter(LineDub.line_id == lid, LineDub.lang == lang).first()
+    if d is None:
+        d = LineDub(line_id=lid, lang=lang)
+        db.add(d)
+    if body.text is not None and body.text != d.text:
+        d.text, d.edited, d.audio_asset_id, d.duration = body.text, True, None, 0.0
+    if body.emotion is not None and body.emotion != d.emotion:
+        d.emotion, d.audio_asset_id, d.duration = body.emotion, None, 0.0
+    db.commit()
+    return {"ok": True}
 
 
 @router.post("/episodes/{eid}/produce")

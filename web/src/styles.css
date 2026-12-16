@@ -98,3 +98,6 @@ pre { white-space: pre-wrap; font-size: 12px; }
 section { margin-bottom: 10px; }
 details summary { cursor: pointer; }
 @media (max-width: 700px) { .shot { grid-template-columns: 1fr; } .shots { grid-template-columns: 1fr; } }
+.table.dubs textarea { width: 100%; min-width: 220px; }
+.table.dubs input { width: 160px; }
+.table.dubs audio { width: 200px; }

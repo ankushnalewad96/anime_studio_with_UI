@@ -83,3 +83,55 @@ def word_timings(audio: Path) -> list[dict]:
     except Exception as e:  # subtitles fall back to even timing
         log.warning("Whisper failed: %s", e)
         return []
+
+
+def _to_24k(audio: np.ndarray, sr: int) -> np.ndarray:
+    audio = np.asarray(audio, dtype=np.float32)
+    if sr != SAMPLE_RATE and len(audio):
+        idx = np.linspace(0, len(audio) - 1, int(len(audio) * SAMPLE_RATE / sr))
+        audio = np.interp(idx, np.arange(len(audio)), audio).astype(np.float32)
+    # trim silence at both ends (keeps timing tight), then even out the level
+    loud = np.where(np.abs(audio) > 0.01)[0]
+    if len(loud):
+        pad = int(0.05 * SAMPLE_RATE)
+        audio = audio[max(0, loud[0] - pad): loud[-1] + pad]
+    peak = float(np.max(np.abs(audio))) if len(audio) else 0.0
+    if peak > 0:
+        audio = audio * (0.89 / peak)
+    return audio
+
+
+def synthesize_line(db, text: str, lang: str, speaker, name: str, emotion: str, out: Path,
+                    seed: int = 1234) -> tuple[float, str]:
+    """One line in one language. Uses the voice server when it is set, else Kokoro (English only).
+    Returns (seconds, voice description)."""
+    from .dub import voice_for, voice_server
+
+    s = get_settings()
+    if s.tts_backend == "silent":
+        secs = max(0.8, len(text) / (14.0 if lang != "zh" else 5.0))
+        out.parent.mkdir(parents=True, exist_ok=True)
+        sf.write(out, np.zeros(int(secs * SAMPLE_RATE), dtype=np.float32), SAMPLE_RATE)
+        v = voice_for(speaker, name, lang)
+        return secs, f"{v['engine']}:{v.get('speaker', '')}"
+    url, _ = voice_server(db)
+    if not url:
+        if lang != "en":
+            from ..errors import UserFacingError
+
+            raise UserFacingError("Dubbed voices need the voice server. Set it up on the pod and add it in Settings.")
+        voice = speaker.voice if speaker else DEFAULT_VOICES.get(name, "am_michael")
+        return synthesize(text, voice, speaker.speed if speaker else 1.0, out), f"kokoro:{voice}"
+    from .dub import tts
+
+    v = voice_for(speaker, name, lang)
+    if v.get("engine") == "kokoro" and lang == "en":
+        voice = speaker.voice if speaker else DEFAULT_VOICES.get(name, "am_michael")
+        return synthesize(text, voice, speaker.speed if speaker else 1.0, out), f"kokoro:{voice}"
+    audio, sr = tts(db, _speakable(text), lang, v, emotion, seed=seed)
+    audio = _to_24k(audio, sr)
+    if not len(audio):
+        raise RuntimeError(f"The voice server returned no audio for: {text[:60]}")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    sf.write(out, audio, SAMPLE_RATE)
+    return len(audio) / SAMPLE_RATE, f"{v['engine']}:{v.get('speaker', '')}"

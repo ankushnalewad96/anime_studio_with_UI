@@ -29,6 +29,9 @@ class Settings(BaseSettings):
     # Optional separate ComfyUI server(s) just for clips (e.g. a rented GPU),
     # while pictures are made on your own PC. Empty = use COMFYUI_URLS.
     comfyui_video_urls: str = ""
+    # Voice server (voice_server/ in the repo) on the GPU pod: emotional voices, dubs, translation
+    voice_url: str = ""
+    voice_password: str = ""
     comfyui_timeout_s: int = 3600
 
     # Small GPU (6-8 GB): keeps the picture model's text encoder in normal RAM,

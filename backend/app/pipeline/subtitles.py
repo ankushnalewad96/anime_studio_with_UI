@@ -14,8 +14,29 @@ class Cue:
     style: str = "Sub"
 
 
+_CJK = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]")
+
+
+def _chunk_cjk(text: str, max_chars: int = 14) -> list[list[str]]:
+    """Chinese/Japanese have no spaces: break after punctuation, else every ~14 characters."""
+    chunks, cur = [], ""
+    for ch in text.strip():
+        cur += ch
+        if (ch in "。！？!?…，,、；;" and len(cur) >= 4) or len(cur) >= max_chars:
+            chunks.append([cur.strip()])
+            cur = ""
+    if cur.strip():
+        if chunks and len(cur.strip()) <= 3:
+            chunks[-1][0] += cur.strip()
+        else:
+            chunks.append([cur.strip()])
+    return chunks
+
+
 def chunk_words(text: str, max_words: int = 6, max_chars: int = 32) -> list[list[str]]:
     """Split a line into short caption chunks, preferring to break after punctuation."""
+    if len(_CJK.findall(text)) > len(text) / 3:
+        return _chunk_cjk(text)
     words = text.split()
     chunks: list[list[str]] = []
     cur: list[str] = []
@@ -24,7 +45,7 @@ def chunk_words(text: str, max_words: int = 6, max_chars: int = 32) -> list[list
             chunks.append(cur)
             cur = []
         cur.append(w)
-        if re.search(r"[.!?…]$|[.]{3}$", w) and len(cur) >= 2:
+        if re.search(r"[.!?…।]$|[.]{3}$", w) and len(cur) >= 2:
             chunks.append(cur)
             cur = []
     if cur:

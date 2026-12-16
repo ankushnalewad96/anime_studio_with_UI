@@ -190,6 +190,42 @@ rented GPU. You pay per hour only while the pod is running. Check the price on t
    Your PC's ComfyUI still shows for pictures.
 5. Open **Episode 1**, choose shots **1 to 3**, click **Make everything**. Each clip takes a few minutes.
 
+**E. Voices and dubbed languages (optional, on the same pod)**
+
+This adds emotional voices for English and Mandarin (Qwen3-TTS) and Hindi, Tamil, Telugu and Bengali
+(Indic Parler-TTS), plus script translation (Qwen3 8B). All are Apache 2.0, free for monetized videos.
+It needs about 35 GB more disk, so use a **120 GB** volume.
+
+1. Make a free account at https://huggingface.co. Open https://huggingface.co/ai4bharat/indic-parler-tts and
+   click **Agree and access repository** (needed for the Indian-language voices).
+2. On Hugging Face, click your picture → **Settings** → **Access Tokens** → **Create new token** → type **Read** →
+   **Create**. Copy the token (it starts with `hf_`).
+3. On RunPod, click **Edit Pod** on your pod:
+   - **Volume Disk**: `120` GB.
+   - **Expose HTTP Ports**: add `8000` (keep the ones already there, e.g. `8188,8080,8888,8000`).
+   - **Environment Variables**: add `HF_TOKEN` = your token.
+   - Save. The pod restarts; your models stay.
+4. Open **Jupyter Lab** → **Terminal**, paste this line and press **Enter** (the first time takes 10 to 20 minutes):
+
+   ```
+   curl -fsSL https://raw.githubusercontent.com/ankushnalewad96/anime_studio_with_UI/main/voice_server/setup_runpod.sh | bash
+   ```
+
+   It ends with `Voice server is running on port 8000`. **After every Start of the pod, paste the same line again**
+   (it only takes a few seconds then).
+5. On RunPod click **Connect** → **HTTP Service [Port 8000]** and copy the address
+   (like `https://abc123xyz-8000.proxy.runpod.net`).
+6. In Anime Studio **Settings → Voices and languages**, paste it, type your `COMFYUI_PASSWORD`, and click
+   **Save and check**. It should say **online · voices: qwen + indic**.
+7. On the series page, under **Voices and languages**, tick the dub languages and press **▶ Preview** to hear each
+   character. Pick another voice if you don't like one.
+8. In **Episode 1 → Voices & languages**, pick a language and click **▶ Make the … version**. You get a video with
+   subtitles in that language, and an audio track (`.m4a`) you can add in **YouTube Studio → Languages → Add dub**
+   on the English video. The first job downloads the voice models (about 25 GB), so it is slow once.
+
+The translations are a good first draft, not perfect. If you can, ask a native speaker to read them; you can fix any
+line in the table, and your changes are kept.
+
 **D. When you finish: stop the pod**
 
 - On RunPod, click **Stop** on the pod. Stopped pods don't pay for the GPU, but the 40 GB disk costs a little

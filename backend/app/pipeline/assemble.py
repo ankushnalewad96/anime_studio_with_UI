@@ -249,6 +249,20 @@ def _sub_filter(ass: Path) -> str:
     return f"subtitles='{path}':fontsdir='{fonts}'"
 
 
+def audio_chain(music: bool, total: float, voice_in: str = "1:a", music_in: str = "2:a") -> str:
+    """Voice clean-up, music that ducks under speech, and YouTube loudness (-14 LUFS)."""
+    f = (f"[{voice_in}]highpass=f=70,acompressor=threshold=-20dB:ratio=3:attack=5:release=80:makeup=2[vc];")
+    if music:
+        fade_start = max(0.0, total - 2)
+        f += (f"[vc]asplit=2[vk][vs];[{music_in}]volume=-12dB,afade=t=in:d=1,"
+              f"afade=t=out:st={fade_start:.2f}:d=2[m];"
+              "[m][vs]sidechaincompress=threshold=0.03:ratio=8:attack=15:release=350[md];"
+              "[vk][md]amix=inputs=2:duration=first:normalize=0,")
+    else:
+        f += "[vc]"
+    return f + "loudnorm=I=-14:TP=-1.5:LRA=11[aout]"
+
+
 def finalize(video: Path, audio: Path, ass: Path, out: Path, music: Path | None, total: float,
              portrait_from_landscape: bool = False) -> None:
     W, H = 1080, 1920
@@ -257,30 +271,114 @@ def finalize(video: Path, audio: Path, ass: Path, out: Path, music: Path | None,
         vchain = (f"split[a][b];[a]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},"
                   f"boxblur=24:2,eq=brightness=-0.12[bg];[b]crop=ih*1.05:ih,scale={W}:-2[fg];"
                   f"[bg][fg]overlay=0:(H-h)/2,")
-    filters = f"[0:v]{vchain}{_sub_filter(ass)},format=yuv420p[v]"
+    filters = f"[0:v]{vchain}{_sub_filter(ass)},format=yuv420p[v];" + audio_chain(bool(music), total)
     inputs = ["-i", str(video), "-i", str(audio)]
     if music:
         inputs += ["-stream_loop", "-1", "-i", str(music)]
-        fade_start = max(0.0, total - 2)
-        filters += (f";[2:a]volume=-20dB,afade=t=in:d=1,afade=t=out:st={fade_start:.2f}:d=2[m];"
-                    f"[1:a][m]amix=inputs=2:duration=first:normalize=0[aout]")
-        amap = "[aout]"
-    else:
-        amap = "1:a"
-    _ff([*inputs, "-filter_complex", filters, "-map", "[v]", "-map", amap, "-t", f"{total:.3f}",
+    _ff([*inputs, "-filter_complex", filters, "-map", "[v]", "-map", "[aout]", "-t", f"{total:.3f}",
          "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p",
          "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-movflags", "+faststart", str(out)])
 
 
+def _lines_for(db, episode: Episode, wanted: set[int], lang: str) -> list:
+    """The episode's lines in one language (dubbed lines stand in for the English ones)."""
+    lines = [ln for ln in episode.lines if ln.shot_number in wanted]
+    if lang == "en":
+        return lines
+    from ..models import LineDub
+    from .dub import DubLine
+
+    dubs = {d.line_id: d for d in db.query(LineDub).filter(LineDub.lang == lang,
+                                                           LineDub.line_id.in_([ln.id for ln in lines]))}
+    out = []
+    for ln in lines:
+        d = dubs.get(ln.id)
+        if ln.kind != "voice":
+            out.append(ln)
+            continue
+        if not d or not d.audio_asset_id:
+            raise ValueError(f"The {lang} voice is missing for shot {ln.shot_number}. Make the {lang} voices first.")
+        out.append(DubLine(ln.id, ln.shot_number, ln.order, ln.speaker, ln.kind, d.text, d.duration,
+                           d.audio_asset_id, []))
+    return out
+
+
+def _music_path(db, episode: Episode) -> Path | None:
+    if episode.music_asset_id and db.get(Asset, episode.music_asset_id):
+        return storage.abs_path(db.get(Asset, episode.music_asset_id).path)
+    return None
+
+
+def _fit(data: np.ndarray, slot: float, work: Path, key: str) -> np.ndarray:
+    """Make a dubbed line fit the time the English line had: speed it up a little (at most 1.3x,
+    pitch kept), then cut with a short fade if it is still too long."""
+    need = len(data) / SAMPLE_RATE
+    if need > slot + 0.05 and slot > 0.3:
+        tempo = min(1.3, need / slot)
+        src, dst = work / f"{key}_in.wav", work / f"{key}_out.wav"
+        sf.write(src, data, SAMPLE_RATE)
+        _ff(["-i", str(src), "-filter:a", f"atempo={tempo:.3f}", "-ar", str(SAMPLE_RATE), "-ac", "1", str(dst)])
+        data, _ = sf.read(dst, dtype="float32", always_2d=False)
+    max_len = int(slot * SAMPLE_RATE)
+    if len(data) > max_len > 0:
+        data = data[:max_len].copy()
+        n = min(len(data), int(0.08 * SAMPLE_RATE))
+        data[-n:] *= np.linspace(1, 0, n, dtype=np.float32)
+    return data
+
+
+def render_dub_track(db, episode: Episode, shot_numbers: list[int], lang: str, out_rel_folder: str,
+                     name: str) -> dict:
+    """Audio only, same length and timing as the English video, for YouTube's dubbed audio tracks."""
+    all_shots = {sh.number: sh for sh in episode.shots}
+    shots = [all_shots[n] for n in shot_numbers if n in all_shots]
+    wanted = set(shot_numbers)
+    en_lines = [ln for ln in episode.lines if ln.shot_number in wanted]
+    if any(ln.kind == "voice" and not ln.audio_asset_id for ln in en_lines):
+        raise ValueError("Make the English voices first: the dubbed track follows the English video's timing.")
+    placed = plan_timeline(shots, en_lines)
+    dubbed = {d.id: d for d in _lines_for(db, episode, wanted, lang) if getattr(d, "kind", "") == "voice"}
+    total = sum(p.duration for p in placed)
+    mix = np.zeros(int(total * SAMPLE_RATE) + SAMPLE_RATE, dtype=np.float32)
+    s = get_settings()
+    with tempfile.TemporaryDirectory(dir=s.data_dir) as tmp:
+        work = Path(tmp)
+        starts = [(st, p) for p in placed for _, st in p.lines]
+        for p in placed:
+            for k, (ln, start) in enumerate(p.lines):
+                d = dubbed.get(ln.id)
+                if not d:
+                    continue
+                later = [st for st, _ in starts if st > start + 1e-6]
+                slot = (min(later) if later else total) - start - 0.05
+                a = db.get(Asset, d.audio_asset_id)
+                data, sr = sf.read(storage.abs_path(a.path), dtype="float32", always_2d=False)
+                if data.ndim > 1:
+                    data = data.mean(axis=1)
+                data = _fit(data, slot, work, f"l{ln.id}")
+                i = int(start * SAMPLE_RATE)
+                mix[i:i + len(data)] += data[: len(mix) - i]
+        voice = work / "voice.wav"
+        sf.write(voice, np.clip(mix[: int(total * SAMPLE_RATE)], -1, 1), SAMPLE_RATE)
+        music = _music_path(db, episode)
+        rel, out = storage.new_path(out_rel_folder, ".m4a", name)
+        inputs = ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-i", str(voice)]
+        if music:
+            inputs += ["-stream_loop", "-1", "-i", str(music)]
+        _ff([*inputs, "-filter_complex", audio_chain(bool(music), total), "-map", "[aout]", "-t", f"{total:.3f}",
+             "-c:a", "aac", "-b:a", "192k", "-ar", "48000", str(out)])
+    return {"audio": rel, "duration": round(total, 2), "lang": lang}
+
+
 def render(db, episode: Episode, shot_numbers: list[int], out_rel_folder: str, name: str,
-           portrait: bool = False, end_text: str = "", progress=None) -> dict:
+           portrait: bool = False, end_text: str = "", progress=None, lang: str = "en") -> dict:
     s = get_settings()
     all_shots = {sh.number: sh for sh in episode.shots}
     shots = [all_shots[n] for n in shot_numbers if n in all_shots]
     if not shots:
         raise ValueError("No shots to render")
     wanted = set(shot_numbers)
-    lines = [ln for ln in episode.lines if ln.shot_number in wanted]
+    lines = _lines_for(db, episode, wanted, lang)
     missing_voice = [ln.shot_number for ln in lines if ln.kind == "voice" and not ln.audio_asset_id]
     if missing_voice:
         raise ValueError(f"Voice is missing for shots {sorted(set(missing_voice))}. Run 'Make voices' first.")
@@ -303,13 +401,14 @@ def render(db, episode: Episode, shot_numbers: list[int], out_rel_folder: str, n
         total = build_audio(placed, audio, db)
         cues = build_cues(placed)
         ass = work / "subs.ass"
+        from .dub import LANGUAGES
+
+        font = LANGUAGES.get(lang, LANGUAGES["en"])[2]
         if portrait:
-            write_ass(cues, ass, 1080, 1920)
+            write_ass(cues, ass, 1080, 1920, font=font)
         else:
-            write_ass(cues, ass, W, H)
-        music = None
-        if episode.music_asset_id and db.get(Asset, episode.music_asset_id):
-            music = storage.abs_path(db.get(Asset, episode.music_asset_id).path)
+            write_ass(cues, ass, W, H, font=font)
+        music = _music_path(db, episode)
         if progress:
             progress(0.85, "Adding voice, music and subtitles")
         rel, out = storage.new_path(out_rel_folder, ".mp4", name)
@@ -323,4 +422,4 @@ def render(db, episode: Episode, shot_numbers: list[int], out_rel_folder: str, n
             m, sec = divmod(int(p.start), 60)
             chapters.append(f"{m}:{sec:02d} {p.shot.scene_title}")
             last_scene = p.shot.scene_number
-    return {"video": rel, "srt": srt_rel, "duration": round(total, 2), "chapters": chapters}
+    return {"video": rel, "srt": srt_rel, "duration": round(total, 2), "chapters": chapters, "lang": lang}

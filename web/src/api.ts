@@ -4,9 +4,21 @@ export type Character = {
   id: number; key: string; name: string; description: string; aliases: string[];
   master_asset_id: number | null; master_url: string | null; master_placeholder?: boolean;
 };
-export type Speaker = { id: number; name: string; voice: string; speed: number };
+export type VoiceChoice = { engine: string; speaker: string; gender: string };
+export type Speaker = {
+  id: number; name: string; voice: string; speed: number; gender?: string;
+  voices?: Record<string, VoiceChoice>;
+};
+export type VoiceOptions = {
+  languages: Record<string, string>; engines: Record<string, string>;
+  qwen: Record<string, string>; indic: Record<string, Record<string, string>>; kokoro: string[];
+};
+export type DubRow = {
+  line_id: number; shot_number: number; speaker: string; source: string; text: string; emotion: string;
+  edited: boolean; audio_url: string | null;
+};
 export type Project = {
-  id: number; name: string; style_suffix: string; video_style: string;
+  id: number; name: string; style_suffix: string; video_style: string; languages?: string[];
   characters: Character[]; speakers: Speaker[];
   episodes: { id: number; number: number; title: string; shots: number }[];
 };
@@ -20,7 +32,7 @@ export type Shot = {
 };
 export type Line = {
   id: number; shot_number: number; order: number; speaker: string; kind: string; text: string;
-  duration: number; audio_url: string | null;
+  duration: number; audio_url: string | null; emotion?: string;
 };
 export type Asset = { id: number; kind: string; url: string; meta: Record<string, any>; created_at: string };
 export type Short = { id: number; title: string; shot_numbers: number[]; end_text: string };
@@ -37,7 +49,9 @@ export type AppConfig = { gen_backend: string; clip_mode: "ai" | "zoom"; low_vra
 export type SystemInfo = {
   gen_backend: string; comfyui_urls: string; comfyui_video_urls: string; clip_mode: "ai" | "zoom";
   low_vram: boolean; image_size: string; image_workflow: string; video_workflow: string;
-  tts_backend: string; queue_mode: string; video_model?: string; image_model?: string; upscale?: boolean; has_password?: boolean; has_video_password?: boolean;
+  tts_backend: string; queue_mode: string; video_model?: string; image_model?: string; upscale?: boolean; has_password?: boolean;
+  voice_url?: string; has_voice_password?: boolean;
+  voice_server?: { online: boolean; gpu?: string; engines?: string[]; error?: string }; has_video_password?: boolean;
   servers: { url: string; online: boolean; gpu?: string; vram_gb?: number; error?: string; used_for: string[];
              missing_models: { file: string; folder: string; size: string }[] }[];
 };

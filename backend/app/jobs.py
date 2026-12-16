@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from .config import get_settings
 from .db import SessionLocal
+from .errors import UserFacingError
 from .models import Asset, Character, Episode, Job, Line, Short, Shot, Speaker
 
 log = logging.getLogger(__name__)
@@ -122,29 +123,92 @@ def _character_master(db, job, progress, tick):
 
 
 def _voices(db, job, progress, tick):
+    """Record the lines of an episode in one language (English by default)."""
     from . import storage
-    from .pipeline.voice import DEFAULT_VOICES, synthesize, word_timings
+    from .models import LineDub
+    from .pipeline.dub import free_comfyui, voice_server
+    from .pipeline.voice import synthesize_line, word_timings
 
     ep = db.get(Episode, job.params["episode_id"])
+    lang = job.params.get("lang") or "en"
     shots = set(job.params.get("shot_numbers") or [s.number for s in ep.shots])
     redo = job.params.get("redo", False)
     speakers = {s.name: s for s in db.query(Speaker).filter(Speaker.project_id == ep.project_id)}
-    todo = [ln for ln in ep.lines if ln.kind == "voice" and ln.shot_number in shots and (redo or not ln.audio_asset_id)]
-    for i, ln in enumerate(todo):
-        sp = speakers.get(ln.speaker)
-        voice = sp.voice if sp else DEFAULT_VOICES.get(ln.speaker, "am_michael")
-        speed = sp.speed if sp else 1.0
-        rel, out = storage.new_path(f"projects/{ep.project_id}/ep{ep.number}/voice", ".wav",
+    lines = [ln for ln in ep.lines if ln.kind == "voice" and ln.shot_number in shots]
+    if lang == "en":
+        todo = [(ln, ln) for ln in lines if redo or not ln.audio_asset_id]
+    else:
+        dubs = {d.line_id: d for d in db.query(LineDub).filter(LineDub.lang == lang,
+                                                                LineDub.line_id.in_([ln.id for ln in lines]))}
+        missing = [ln.shot_number for ln in lines if not (dubs.get(ln.id) and dubs[ln.id].text.strip())]
+        if missing:
+            raise UserFacingError(f"Translate first: shots {sorted(set(missing))[:10]} have no {lang} text yet.")
+        todo = [(ln, dubs[ln.id]) for ln in lines if redo or not dubs[ln.id].audio_asset_id]
+    if todo and voice_server(db)[0]:
+        progress(0.01, "Making room on the GPU for the voice models")
+        free_comfyui(db)
+    for i, (ln, target) in enumerate(todo):
+        rel, out = storage.new_path(f"projects/{ep.project_id}/ep{ep.number}/voice/{lang}", ".wav",
                                     f"shot{ln.shot_number:03d}_{ln.order}_{ln.id}")
-        ln.duration = round(synthesize(ln.text, voice, speed, out), 3)
-        ln.words = word_timings(out)
-        a = Asset(project_id=ep.project_id, kind="audio", path=rel, meta={"line_id": ln.id, "voice": voice})
+        emotion = (target.emotion if lang != "en" else ln.emotion) or ln.emotion or ""
+        secs, voice = synthesize_line(db, target.text, lang, speakers.get(ln.speaker), ln.speaker, emotion, out,
+                                      seed=1000 + ln.id)
+        target.duration = round(secs, 3)
+        if lang == "en":
+            ln.words = word_timings(out)
+        a = Asset(project_id=ep.project_id, kind="audio", path=rel,
+                  meta={"line_id": ln.id, "voice": voice, "lang": lang, "emotion": emotion})
         db.add(a)
         db.flush()
-        ln.audio_asset_id = a.id
+        target.audio_asset_id = a.id
         db.commit()
-        progress((i + 1) / max(1, len(todo)), f"Voiced shot {ln.shot_number} ({i + 1}/{len(todo)})")
-    return {"lines": len(todo)}
+        progress((i + 1) / max(1, len(todo)), f"Voiced shot {ln.shot_number} in {lang} ({i + 1}/{len(todo)})")
+    return {"lines": len(todo), "lang": lang}
+
+
+def _translate(db, job, progress, tick):
+    """Translate an episode's lines for dubbing (and write an acting note per line)."""
+    from .models import LineDub
+    from .pipeline.dub import LANGUAGES, translate
+
+    ep = db.get(Episode, job.params["episode_id"])
+    lang = job.params["lang"]
+    if lang not in LANGUAGES:
+        raise UserFacingError(f"Unknown language: {lang}")
+    redo = job.params.get("redo", False)
+    shots = set(job.params.get("shot_numbers") or [s.number for s in ep.shots])
+    lines = [ln for ln in ep.lines if ln.kind == "voice" and ln.shot_number in shots]
+    existing = {d.line_id: d for d in db.query(LineDub).filter(LineDub.lang == lang,
+                                                               LineDub.line_id.in_([ln.id for ln in lines]))}
+    if lang == "en":
+        todo = [ln for ln in lines if redo or not ln.emotion]
+    else:
+        todo = [ln for ln in lines if not (existing.get(ln.id) and existing[ln.id].edited)
+                and (redo or not existing.get(ln.id) or not existing[ln.id].text.strip())]
+    if not todo:
+        return {"lines": 0, "lang": lang}
+    project = ep.project
+    chars = "; ".join(f"{c.name}: {c.description[:140]}" for c in project.characters)
+    context = (f"Anime series '{project.name}', episode {ep.number} '{ep.title}'. "
+               f"First-person narration by Yuto. Characters: {chars}")
+    progress(0.05, f"Translating {len(todo)} lines")
+    result = translate(db, [{"id": ln.id, "speaker": ln.speaker, "text": ln.text} for ln in todo], lang, context)
+    by_id = {r["id"]: r for r in result}
+    for ln in todo:
+        r = by_id.get(ln.id) or {}
+        if lang == "en":
+            ln.emotion = r.get("emotion", "")
+            continue
+        d = existing.get(ln.id)
+        if d is None:
+            d = LineDub(line_id=ln.id, lang=lang)
+            db.add(d)
+        if (r.get("text") or "").strip() and r["text"] != d.text:
+            d.text = r["text"].strip()
+            d.audio_asset_id = None  # new words need a new recording
+        d.emotion = r.get("emotion", "") or ln.emotion
+    db.commit()
+    return {"lines": len(todo), "lang": lang}
 
 
 def _render_episode(db, job, progress, tick):
@@ -152,13 +216,51 @@ def _render_episode(db, job, progress, tick):
 
     ep = db.get(Episode, job.params["episode_id"])
     nums = job.params.get("shot_numbers") or [s.number for s in ep.shots]
-    name = f"EP{ep.number:02d}_shots{min(nums)}-{max(nums)}_{job.id[:6]}"
-    res = render(db, ep, nums, f"projects/{ep.project_id}/ep{ep.number}/renders", name, progress=progress)
+    lang = job.params.get("lang") or "en"
+    tag = "" if lang == "en" else f"_{lang}"
+    name = f"EP{ep.number:02d}_shots{min(nums)}-{max(nums)}{tag}_{job.id[:6]}"
+    res = render(db, ep, nums, f"projects/{ep.project_id}/ep{ep.number}/renders", name, progress=progress,
+                 lang=lang)
     a = Asset(project_id=ep.project_id, kind="render", path=res["video"],
-              meta={**res, "episode_id": ep.id, "shots": [min(nums), max(nums)], "format": "16:9"})
+              meta={**res, "episode_id": ep.id, "shots": [min(nums), max(nums)], "format": "16:9", "lang": lang})
     db.add(a)
     db.commit()
     return {**res, "asset_id": a.id}
+
+
+def _dub_track(db, job, progress, tick):
+    """An audio-only track in another language that fits the English video's timing (for YouTube's
+    'add a dubbed audio track' feature)."""
+    from .pipeline.assemble import render_dub_track
+
+    ep = db.get(Episode, job.params["episode_id"])
+    nums = job.params.get("shot_numbers") or [s.number for s in ep.shots]
+    lang = job.params["lang"]
+    name = f"EP{ep.number:02d}_shots{min(nums)}-{max(nums)}_{lang}_audio_{job.id[:6]}"
+    res = render_dub_track(db, ep, nums, lang, f"projects/{ep.project_id}/ep{ep.number}/renders", name)
+    a = Asset(project_id=ep.project_id, kind="render", path=res["audio"],
+              meta={**res, "episode_id": ep.id, "shots": [min(nums), max(nums)], "format": "audio", "lang": lang})
+    db.add(a)
+    db.commit()
+    return {**res, "asset_id": a.id}
+
+
+def _dub(db, job, progress, tick):
+    """One click per language: translate -> voices -> dubbed video + YouTube audio track."""
+    ep = db.get(Episode, job.params["episode_id"])
+    nums = job.params["shot_numbers"]
+    created = []
+    for lang in job.params["langs"]:
+        base = {"episode_id": ep.id, "shot_numbers": nums, "lang": lang}
+        t = create_job(db, "translate", {**base, "redo": bool(job.params.get("retranslate"))},
+                       project_id=ep.project_id, episode_id=ep.id)
+        v = create_job(db, "voices", {**base, "redo": bool(job.params.get("revoice"))},
+                       project_id=ep.project_id, episode_id=ep.id, depends_on=[t.id])
+        r = create_job(db, "render_episode", base, project_id=ep.project_id, episode_id=ep.id, depends_on=[v.id])
+        a = create_job(db, "dub_track", base, project_id=ep.project_id, episode_id=ep.id, depends_on=[v.id])
+        created += [t.id, v.id, r.id, a.id]
+    progress(1.0, f"Queued {len(created)} jobs")
+    return {"jobs": created}
 
 
 def _render_short(db, job, progress, tick):
@@ -228,8 +330,15 @@ def _produce(db, job, progress, tick):
                                shot_id=s.id, depends_on=[dep] if dep else None)
                 clip_jobs.append(j.id)
                 created.append(j.id)
+    from .pipeline.dub import voice_server
+
+    acting = None
+    if voice_server(db)[0]:  # the voice server also writes an acting note (emotion) for each line
+        acting = create_job(db, "translate", {"episode_id": ep.id, "shot_numbers": nums, "lang": "en"},
+                            project_id=ep.project_id, episode_id=ep.id)
+        created.append(acting.id)
     v = create_job(db, "voices", {"episode_id": ep.id, "shot_numbers": nums}, project_id=ep.project_id,
-                   episode_id=ep.id)
+                   episode_id=ep.id, depends_on=[acting.id] if acting else None)
     created.append(v.id)
     r = create_job(db, "render_episode", {"episode_id": ep.id, "shot_numbers": nums}, project_id=ep.project_id,
                    episode_id=ep.id, depends_on=list(img_jobs.values()) + clip_jobs + [v.id])
@@ -240,6 +349,9 @@ def _produce(db, job, progress, tick):
 
 HANDLERS = {
     "shot_images": _shot_images,
+    "translate": _translate,
+    "dub_track": _dub_track,
+    "dub": _dub,
     "shot_clip": _shot_clip,
     "character_master": _character_master,
     "voices": _voices,

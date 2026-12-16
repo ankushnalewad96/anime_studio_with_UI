@@ -6,7 +6,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 \
     HF_HOME=/data/hf-cache DATA_DIR=/data
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        ffmpeg espeak-ng fonts-dejavu-core curl ca-certificates \
+        ffmpeg espeak-ng fonts-dejavu-core fonts-noto-core fonts-noto-cjk curl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
