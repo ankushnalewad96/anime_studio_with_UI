@@ -15,7 +15,7 @@ export HF_HOME=${HF_HOME:-/workspace/hf-cache}
 mkdir -p "$BASE" "$HF_HOME"
 cd "$BASE"
 
-for f in server.py indic_worker.py; do
+for f in server.py indic_worker.py trainer.py; do
   curl -fsSL -o "$f" "$REPO_RAW/$f"
 done
 
@@ -34,9 +34,26 @@ if [ ! -x "$BASE/venv-indic/bin/python" ]; then
   "$BASE/venv-indic/bin/pip" install -q "git+https://github.com/huggingface/parler-tts.git" fastapi "uvicorn[standard]" soundfile
 fi
 
+if [ ! -x "$BASE/venv-train/bin/python" ]; then
+  echo "== Installing the face trainer (ai-toolkit, MIT)..."
+  [ -d "$BASE/ai-toolkit" ] || git clone --depth 1 https://github.com/ostris/ai-toolkit.git "$BASE/ai-toolkit"
+  "$PY" -m venv "$BASE/venv-train"
+  "$BASE/venv-train/bin/pip" install -q --upgrade pip
+  "$BASE/venv-train/bin/pip" install -q torch torchvision
+  "$BASE/venv-train/bin/pip" install -q -r "$BASE/ai-toolkit/requirements.txt" \
+    || echo "!! The face trainer did not install fully; voices still work. Send the error above to support."
+fi
+
 if [ -z "${HF_TOKEN:-}" ]; then
   echo "!! HF_TOKEN is not set. Indian-language voices need it (see the setup guide). English and Mandarin still work."
 fi
+
+# Where ComfyUI keeps LoRAs (trained faces are copied there)
+if [ -z "${COMFY_LORA_DIR:-}" ]; then
+  CDIR=$(find /workspace -maxdepth 3 -type d -name ComfyUI 2>/dev/null | head -n 1)
+  export COMFY_LORA_DIR="${CDIR:-/workspace/runpod-slim/ComfyUI}/models/loras"
+fi
+echo "== Trained faces go to $COMFY_LORA_DIR"
 
 pkill -f "uvicorn server:app" 2>/dev/null || true
 pkill -f "uvicorn indic_worker:app" 2>/dev/null || true

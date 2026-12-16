@@ -181,7 +181,10 @@ function CharacterCard({ c, reload, notify, jobs }: { c: Character; reload: () =
         {c.master_placeholder && <span className="chip test" title="Made in Test mode. Click Generate (GPU mode) or Upload to replace it.">test picture</span>}
         {c.master_url && !c.master_placeholder && (c.approved
           ? <span className="chip ok" title="This face is used in every shot">✓ approved</span>
-          : <span className="chip test" title="The one-click episode waits until you approve this face">needs your OK</span>)}</h3>
+          : <span className="chip test" title="The one-click episode waits until you approve this face">needs your OK</span>)}
+        {c.face_model === "ready" && <span className="chip ok" title={`Trained face ${c.face_model_file}, saved on this PC and uploaded to new pods by itself`}>trained face</span>}
+        {c.face_model === "training" && <span className="chip">training face…</span>}
+        {c.face_model === "failed" && <span className="chip test">face training failed</span>}</h3>
       <div className="row gap wrap">
         {c.master_url && !c.master_placeholder && !c.approved && !busy &&
           <button className="primary" onClick={() => api.patch(`/characters/${c.id}`, { approved: true }).then(reload).catch(notify)}>✓ Approve face</button>}
@@ -192,6 +195,9 @@ function CharacterCard({ c, reload, notify, jobs }: { c: Character; reload: () =
         {c.master_url && <button disabled={busySheet} title="Front, side and back views plus a face close-up, to check every detail"
           onClick={() => api.post(`/characters/${c.id}/turnaround`).then(jobs.refresh).catch(notify)}>
           {busySheet ? "Making views…" : "Front/side/back views"}</button>}
+        {c.approved && c.face_model !== "training" && <button title="Train this face once on the GPU pod (1 to 2 hours). Usually starts by itself."
+          onClick={() => api.post(`/characters/${c.id}/train-face`).then(jobs.refresh).catch(notify)}>
+          {c.face_model === "ready" ? "Train face again" : "Train face"}</button>}
         <button className="ghost" onClick={() => setOpen(!open)}>{open ? "Close" : "Edit details"}</button>
       </div>
       {c.turnaround_url && <a href={c.turnaround_url} target="_blank" rel="noreferrer">
@@ -786,6 +792,7 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
   const [upscale, setUpscale] = useState(true);
   const [clipHd, setClipHd] = useState(true);
   const [autoCheck, setAutoCheck] = useState(true);
+  const [autoTrain, setAutoTrain] = useState(true);
   const [password, setPassword] = useState("");
   const [videoPassword, setVideoPassword] = useState("");
   const [voiceUrl, setVoiceUrl] = useState("");
@@ -797,13 +804,13 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
       const i = await api.get<SystemInfo>("/system");
       setInfo(i); setBackend(i.gen_backend); setUrls(i.comfyui_urls); setVideoUrls(i.comfyui_video_urls);
       setClipMode(i.clip_mode); setLowVram(i.low_vram); setVideoModel(i.video_model ?? "5b");
-      setImageModel(i.image_model ?? "klein4b"); setUpscale(i.upscale ?? true); setClipHd(i.clip_hd ?? true); setAutoCheck(i.auto_check ?? true); setVoiceUrl(i.voice_url ?? "");
+      setImageModel(i.image_model ?? "klein4b"); setUpscale(i.upscale ?? true); setClipHd(i.clip_hd ?? true); setAutoCheck(i.auto_check ?? true); setAutoTrain(i.auto_train ?? true); setVoiceUrl(i.voice_url ?? "");
     } catch (e) { notify(e); } finally { setChecking(false); }
   }, [notify]);
   useEffect(() => { load(); }, [load]);
   const save = () => api.put("/system/settings", {
     gen_backend: backend, comfyui_urls: urls, comfyui_video_urls: videoUrls, clip_mode: clipMode, low_vram: lowVram,
-    video_model: videoModel, image_model: imageModel, upscale, clip_hd: clipHd, auto_check: autoCheck, voice_url: voiceUrl,
+    video_model: videoModel, image_model: imageModel, upscale, clip_hd: clipHd, auto_check: autoCheck, auto_train: autoTrain, voice_url: voiceUrl,
     ...(voicePassword ? { voice_password: voicePassword } : {}),
     // passwords are only sent when you type a new one
     ...(password ? { comfyui_password: password } : {}),
@@ -840,6 +847,8 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
         <label className="check"><input type="checkbox" checked={autoCheck} onChange={(e) => setAutoCheck(e.target.checked)} />
           Automatic quality check: remake black, blurry or frozen results and faces that don't match
           {info?.face_check === false && <span className="muted"> (face check off: face models not installed)</span>}</label>
+        <label className="check"><input type="checkbox" checked={autoTrain} onChange={(e) => setAutoTrain(e.target.checked)} />
+          Train each approved face once on the pod (1 to 2 hours per character, then kept on this PC and reused)</label>
         <label className="check"><input type="checkbox" checked={lowVram} onChange={(e) => setLowVram(e.target.checked)} />
           Small GPU (6 to 8 GB): keep the text encoder in normal RAM</label>
       </div>

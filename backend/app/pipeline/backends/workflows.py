@@ -184,7 +184,8 @@ def flux2_klein_graph(prompt: str, ref_images: list[str], width: int, height: in
 
 def qwen_edit_graph(prompt: str, ref_images: list[str], width: int, height: int, steps: int = 20,
                     seed: int = 0, fast: bool = False, prefix: str = "anime_studio/img",
-                    upscale_to: tuple[int, int] | None = None, negative: str = "") -> tuple[dict, str]:
+                    upscale_to: tuple[int, int] | None = None, negative: str = "",
+                    loras: list[tuple[str, float]] | None = None) -> tuple[dict, str]:
     """Qwen-Image-Edit 2511 (Apache 2.0, 20B) making a new picture from up to 3 reference pictures
     (the characters' masters), as in the official ComfyUI template but starting from an empty
     16:9 latent. Needs a 24 GB GPU. fast=True uses the 4-step Lightning LoRA (Apache 2.0)."""
@@ -199,6 +200,10 @@ def qwen_edit_graph(prompt: str, ref_images: list[str], width: int, height: int,
         "norm": {"class_type": "CFGNorm", "inputs": {"model": ["shift", 0], "strength": 1.0}},
     }
     model = ["norm", 0]
+    for i, (name, strength) in enumerate(loras or []):  # trained character faces
+        g[f"face{i}"] = {"class_type": "LoraLoaderModelOnly", "inputs": {
+            "model": model, "lora_name": name, "strength_model": strength}}
+        model = [f"face{i}", 0]
     if fast:
         g["lora"] = {"class_type": "LoraLoaderModelOnly", "inputs": {
             "model": model, "lora_name": "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors",

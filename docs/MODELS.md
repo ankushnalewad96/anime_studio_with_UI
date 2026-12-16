@@ -57,3 +57,5 @@ mass-produced or repetitive content.
 - FLUX 3 Klein, Qwen-Image-Edit-2511: https://www.ainvfx.com/blog/open-image-models-in-comfyui-flux-3-image-klein-moss-image-and-more/
 - Official ComfyUI workflow templates: https://github.com/Comfy-Org/workflow_templates
 - Colab rules: https://research.google.com/colaboratory/faq.html
+| Face training | **ai-toolkit** (Ostris) trains a LoRA for Qwen-Image-Edit 2511 per character | MIT (tool); the LoRA is yours | Runs on the pod, once per character |
+| Quality check | **YuNet** face detector, **SFace** face recognizer (OpenCV Zoo) | MIT / Apache 2.0 | Runs on your PC |

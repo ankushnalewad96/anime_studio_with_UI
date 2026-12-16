@@ -223,6 +223,26 @@ def translate(body: TranslateIn, _: None = Depends(auth)):
     return {"lines": result}
 
 
+def _before_training() -> None:
+    """Training needs the whole GPU: drop the voice/translation models and ask ComfyUI to unload."""
+    with _lock:
+        _free_tts()
+        _free_llm()
+    for url in (INDIC_URL + "/free", os.environ.get("COMFY_LOCAL_URL", "http://127.0.0.1:8188") + "/free"):
+        try:
+            requests.post(url, json={"unload_models": True, "free_memory": True}, timeout=10)
+        except requests.RequestException:
+            pass
+
+
+try:  # face training (ai-toolkit); the voice server still works if it is missing
+    from trainer import make_router
+
+    app.include_router(make_router(auth, _before_training))
+except ImportError:
+    pass
+
+
 @app.post("/free")
 def free(_: None = Depends(auth)):
     with _lock:

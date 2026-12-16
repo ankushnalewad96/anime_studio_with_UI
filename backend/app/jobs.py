@@ -19,7 +19,7 @@ from .models import Asset, Character, Episode, Job, Line, Short, Shot, Speaker
 
 log = logging.getLogger(__name__)
 
-GPU_TYPES = {"shot_images", "shot_clip", "character_master", "character_turnaround"}
+GPU_TYPES = {"shot_images", "shot_clip", "character_master", "character_turnaround", "train_face"}
 
 
 # ---------------------------------------------------------------------------
@@ -181,6 +181,16 @@ def _character_master(db, job, progress, tick):
     ch = db.get(Character, job.params["character_id"])
     progress(0.05, f"Making a master picture for {ch.name}")
     return {"asset_id": character_master(db, ch, job.params.get("seed"), on_tick=tick)}
+
+
+def _train_face(db, job, progress, tick):
+    from .pipeline.faces import ready, train
+
+    ch = db.get(Character, job.params["character_id"])
+    if ready(ch) and not job.params.get("redo"):
+        return {"file": ch.lora_file, "skipped": True}
+    progress(0.02, f"Training {ch.name}'s face (about 1 to 2 hours, once)")
+    return {"file": train(db, ch, progress, tick, steps=int(job.params.get("steps") or 1500))}
 
 
 def _character_turnaround(db, job, progress, tick):
@@ -395,6 +405,28 @@ def _produce(db, job, progress, tick):
                 + f"Waiting for your OK on these faces: {', '.join(waiting)}. Open the series page, check each "
                 "character's picture and press Approve (or Generate for a new one), then press the button again.")
 
+    # Trained faces: each approved character is trained once on the pod (then reused forever)
+    face_jobs: dict[int, str] = {}
+    from .pipeline.dub import voice_server
+    from .pipeline.faces import ready
+    from .pipeline.generate import _truthy, image_model
+
+    if real_mode and voice_server(db)[0] and image_model(db).startswith("qwen") and \
+            _truthy(runtime_value(db, "auto_train")):
+        for s in shots:
+            if s.reuse_of:
+                continue
+            try:
+                chars = resolve_refs(db, ep.project, s.refs or [])
+            except Exception:
+                continue
+            for c in chars:
+                if c.master_asset_id and c.approved and not ready(c) and c.lora_status != "training" \
+                        and c.id not in face_jobs:
+                    j = create_job(db, "train_face", {"character_id": c.id}, project_id=ep.project_id)
+                    face_jobs[c.id] = j.id
+                    created.append(j.id)
+
     for s in shots:
         if s.reuse_of:
             continue
@@ -403,7 +435,7 @@ def _produce(db, job, progress, tick):
             j = create_job(db, "shot_images", {"shot_id": s.id, "count": 2, "replace": redo or placeholder},
                            project_id=ep.project_id,
                            episode_id=ep.id, shot_id=s.id,
-                           depends_on=list(master_jobs.values()) or None)
+                           depends_on=list(master_jobs.values()) + list(face_jobs.values()) or None)
             img_jobs[s.number] = j.id
             created.append(j.id)
     clip_jobs = []
@@ -450,6 +482,7 @@ HANDLERS = {
     "shot_clip": _shot_clip,
     "character_master": _character_master,
     "character_turnaround": _character_turnaround,
+    "train_face": _train_face,
     "voices": _voices,
     "render_episode": _render_episode,
     "render_short": _render_short,

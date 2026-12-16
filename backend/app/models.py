@@ -51,6 +51,10 @@ class Character(Base):
     # Every visible detail (face, nose, ears, height, build, outfits...), see pipeline/sheets.py
     sheet: Mapped[dict] = mapped_column(JSON, default=dict)
     turnaround_asset_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # front/side/back sheet picture
+    # Trained face (LoRA): file name on the pod, backup copy on this PC, "" / training / ready / failed
+    lora_file: Mapped[str] = mapped_column(String(200), default="")
+    lora_local: Mapped[str] = mapped_column(Text, default="")
+    lora_status: Mapped[str] = mapped_column(String(20), default="")
 
     project: Mapped[Project] = relationship(back_populates="characters")
     master_asset: Mapped["Asset | None"] = relationship(foreign_keys=[master_asset_id])

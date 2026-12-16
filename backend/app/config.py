@@ -75,6 +75,7 @@ class Settings(BaseSettings):
     clip_hd: bool = True
     # Automatic quality checks: bad pictures/clips are remade by themselves (Settings page)
     auto_check: bool = True
+    auto_train: bool = True    # train each approved character's face once on the pod (needs the voice server)
     picture_retries: int = 2   # extra tries for a black/blurry/wrong-face picture
     clip_retries: int = 1      # extra tries for a frozen or black clip (clips are expensive)
     face_model_dir: str = "/app/models/faces"

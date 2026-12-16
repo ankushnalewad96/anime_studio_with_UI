@@ -198,7 +198,7 @@ def has_placeholder_images(db: Session, shot: Shot) -> bool:
 
 def generate_image(db: Session, project: Project, prompt: str, ref_paths: list[Path], folder: str,
                    seed: int | None, label: str, on_tick=None, ref_labels: list[str] | None = None,
-                   scene_ref: Path | None = None) -> str:
+                   scene_ref: Path | None = None, characters: list[Character] | None = None) -> str:
     """Make one picture and return its relative path.
 
     scene_ref: an earlier picture of the same shot. The new picture copies its place, light, people
@@ -241,9 +241,16 @@ def generate_image(db: Session, project: Project, prompt: str, ref_paths: list[P
             prompt = (f"{start}{who[0].upper()}{who[1:]}: keep each person's exact face, hair, glasses, marks and "
                       f"outfit from their picture. {prompt}")
         look = get_look(project)
+        from .faces import ensure_on_pod, trigger_for
+
+        loras = ensure_on_pod(db, client, characters or [])
+        if loras:  # trained faces: name each one by its trigger word
+            used = {f for f, _ in loras}
+            tags = [f"{trigger_for(c)} is {c.name}" for c in characters if c.lora_file in used]
+            prompt = f"{'; '.join(tags)}. {prompt}"
         graph, out_node = qwen_edit_graph(prompt, names, width, height, s.qwen_steps, seed,
                                           fast=image_model(db) == "qwen_fast", upscale_to=up,
-                                          negative=look["negative"] if look else "")
+                                          negative=look["negative"] if look else "", loras=loras)
     else:
         graph, out_node = flux2_klein_graph(prompt, names, width, height, s.image_steps, seed,
                                             low_vram=is_low_vram(db), upscale_to=up)
@@ -437,7 +444,7 @@ def shot_images(db: Session, shot: Shot, count: int = 2, seed: int | None = None
         rel, sd, qc = _best_of(
             db, lambda seed_: generate_image(db, project, p, refs, f"projects/{project.id}/ep{ep.number}/shots",
                                              seed_, f"Shot {shot.number} · {label}", on_tick, ref_labels=ref_labels,
-                                             scene_ref=first if i > 0 else None),
+                                             scene_ref=first if i > 0 else None, characters=chars),
             lambda path: check_image(path, refs), sd, get_settings().picture_retries)
         if i == 0:
             first = storage.abs_path(rel)
@@ -550,5 +557,6 @@ def character_master(db: Session, character: Character, seed: int | None = None,
     db.flush()
     character.master_asset_id = a.id  # newest becomes the master; older ones stay under "Edit"
     character.approved = False  # a new face needs your OK before the one-click episode uses it
+    character.lora_status = ""  # and a new trained face
     db.commit()
     return a.id

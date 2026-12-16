@@ -225,6 +225,19 @@ It needs about 35 GB more disk, so use a **120 GB** volume.
    subtitles in that language, and an audio track (`.m4a`) you can add in **YouTube Studio → Languages → Add dub**
    on the English video. The first job downloads the voice models (about 25 GB), so it is slow once.
 
+**F. Trained faces (same face in every frame)**
+
+The same pod also trains one small "face model" (a LoRA, made with ai-toolkit, MIT) per character,
+so every picture keeps exactly the same face, body and outfit. It needs about 60 GB more disk:
+set **Volume Disk** to **200 GB** (Edit Pod), then paste the setup line from step E again (the first time
+it installs the trainer, about 10 minutes more).
+
+- It runs by itself: once you press **✓ Approve face** on a character, **Make the whole episode** trains that
+  face first (about 1 to 2 hours per character, once), then makes the pictures with it.
+- Each trained face is downloaded to your PC (inside the app's data folder) and kept for good. When you use a
+  new pod, the app uploads it again by itself, so a face is trained only once.
+- You can also press **Train face** on a character yourself. A new master picture means a new training.
+
 The translations are a good first draft, not perfect. If you can, ask a native speaker to read them; you can fix any
 line in the table, and your changes are kept.
 

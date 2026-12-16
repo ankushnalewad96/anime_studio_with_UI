@@ -75,6 +75,7 @@ def system(db: Session = Depends(get_db)):
         "video_model": video_model(db),
         "clip_hd": clip_hd(db),
         "auto_check": _truthy(runtime_value(db, "auto_check")),
+        "auto_train": _truthy(runtime_value(db, "auto_train")),
         "face_check": face_models_ready(),
         "tts_backend": s.tts_backend,
         "queue_mode": s.queue_mode,
@@ -149,6 +150,7 @@ class SettingsIn(BaseModel):
     upscale: bool | None = None
     clip_hd: bool | None = None
     auto_check: bool | None = None
+    auto_train: bool | None = None
     voice_url: str | None = None
     voice_password: str | None = None
 
@@ -272,6 +274,14 @@ def suggest_sheet(cid: int, db: Session = Depends(get_db)):
     return ser.character(db, c)
 
 
+@router.post("/characters/{cid}/train-face")
+def train_face(cid: int, db: Session = Depends(get_db)):
+    c = _get(db, Character, cid)
+    if not c.master_asset_id or not c.approved:
+        raise HTTPException(400, "Approve this character's face first")
+    return ser.job(create_job(db, "train_face", {"character_id": c.id, "redo": True}, project_id=c.project_id))
+
+
 @router.post("/characters/{cid}/turnaround")
 def make_turnaround(cid: int, db: Session = Depends(get_db)):
     c = _get(db, Character, cid)
@@ -317,7 +327,7 @@ async def upload_master(cid: int, file: UploadFile = File(...), db: Session = De
     a = Asset(project_id=c.project_id, kind="master", path=rel, meta={"character_id": c.id, "uploaded": True, "backend": "upload"})
     db.add(a)
     db.flush()
-    c.master_asset_id, c.approved = a.id, False
+    c.master_asset_id, c.approved, c.lora_status = a.id, False, ""  # new face: train again
     db.commit()
     return ser.character(db, c)
 
@@ -337,7 +347,7 @@ class PickIn(BaseModel):
 def pick_master(cid: int, body: PickIn, db: Session = Depends(get_db)):
     c = _get(db, Character, cid)
     _get(db, Asset, body.asset_id)
-    c.master_asset_id, c.approved = body.asset_id, False
+    c.master_asset_id, c.approved, c.lora_status = body.asset_id, False, ""
     db.commit()
     return ser.character(db, c)
 
