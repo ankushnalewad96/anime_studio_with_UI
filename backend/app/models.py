@@ -46,6 +46,8 @@ class Character(Base):
     description: Mapped[str] = mapped_column(Text, default="")  # the character block used in prompts
     aliases: Mapped[list] = mapped_column(JSON, default=list)  # names used on "Upload:" lines
     master_asset_id: Mapped[int | None] = mapped_column(ForeignKey("assets.id", ondelete="SET NULL"), nullable=True)
+    # You approved this master picture's face: the one-click episode only starts with approved faces
+    approved: Mapped[bool] = mapped_column(Boolean, default=False)
 
     project: Mapped[Project] = relationship(back_populates="characters")
     master_asset: Mapped["Asset | None"] = relationship(foreign_keys=[master_asset_id])

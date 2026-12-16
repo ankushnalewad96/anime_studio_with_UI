@@ -52,6 +52,11 @@ def test_gpu_mode_replaces_test_pictures(monkeypatch):
         try:
             # "replace old pictures" NOT ticked: placeholders are still replaced
             j = c.post(f"/api/episodes/{eid}/produce", json={"shot_from": 1, "shot_to": 2}).json()
+            # first run makes real faces, then waits for your OK on them
+            assert j["status"] == "failed" and "Waiting for your OK" in j["error"], j
+            for ch in c.get(f"/api/projects/{p['id']}").json()["characters"]:
+                c.patch(f"/api/characters/{ch['id']}", json={"approved": True})
+            j = c.post(f"/api/episodes/{eid}/produce", json={"shot_from": 1, "shot_to": 2}).json()
             assert j["status"] == "done", j
             ep = c.get(f"/api/episodes/{eid}").json()
             after = [s["selected_images"] for s in ep["shots"][:2]]

@@ -1,6 +1,7 @@
 """Picture and clip generation for shots and character masters."""
 from __future__ import annotations
 
+import logging
 import random
 import re
 import subprocess
@@ -15,6 +16,7 @@ from ..models import Asset, Character, Project, Shot
 from ..runtime import runtime_value
 from .backends import mock
 from .looks import get_look, strip_pack_style
+from .quality import check_clip, check_image
 from .backends.comfyui import ComfyClient
 from .backends.workflows import (ACTION_NEGATIVE, STATIC_NEGATIVE, WAN_NEGATIVE, fill_custom, flux2_klein_graph, load_custom,
                                  UPSCALE_MODEL, qwen_edit_graph,
@@ -44,6 +46,7 @@ _STATIC_FIXES = [
 ]
 
 
+log = logging.getLogger(__name__)
 from ..errors import UserFacingError  # noqa: E402  (re-exported for older imports)
 
 
@@ -370,6 +373,30 @@ def _server(db: Session, kind: str) -> str:
 # ---------------------------------------------------------------------------
 # Shot level helpers used by the job runner
 # ---------------------------------------------------------------------------
+def _best_of(db: Session, make, check, seed: int, retries: int) -> tuple[str, int, dict]:
+    """Make something, check it, and remake it with a new seed while the check fails.
+    Returns the best try: (relative path, seed, quality info for the asset's meta)."""
+    if not _truthy(runtime_value(db, "auto_check")) or runtime_value(db, "gen_backend") == "mock":
+        return make(seed), seed, {}
+    best = None
+    for attempt in range(retries + 1):
+        sd = seed + attempt * 7919
+        rel = make(sd)
+        try:
+            qc = check(storage.abs_path(rel))
+        except Exception as e:  # noqa: BLE001  (a broken check never blocks the episode)
+            log.warning("Quality check failed to run: %s", e)
+            return rel, sd, {}
+        info = {**qc.as_meta(), "tries": attempt + 1}
+        if best is None or qc.score > best[2]["score"]:
+            best = (rel, sd, info)
+        if qc.ok:
+            break
+        log.info("Try %d failed the check (%s), making it again", attempt + 1, ", ".join(qc.problems))
+    best[2]["tries"] = attempt + 1
+    return best
+
+
 def shot_images(db: Session, shot: Shot, count: int = 2, seed: int | None = None, on_tick=None) -> list[int]:
     ep = shot.episode
     project = ep.project
@@ -402,14 +429,17 @@ def shot_images(db: Session, shot: Shot, count: int = 2, seed: int | None = None
                 ("start" if i % 2 == 0 else "end")
         else:
             p, sd, label = prompt, base_seed + i * 1000, "ABCDEFGH"[i % 8]
-        rel = generate_image(db, project, p, refs, f"projects/{project.id}/ep{ep.number}/shots",
-                             sd, f"Shot {shot.number} · {label}", on_tick, ref_labels=ref_labels,
-                             scene_ref=first if i > 0 else None)
+        rel, sd, qc = _best_of(
+            db, lambda seed_: generate_image(db, project, p, refs, f"projects/{project.id}/ep{ep.number}/shots",
+                                             seed_, f"Shot {shot.number} · {label}", on_tick, ref_labels=ref_labels,
+                                             scene_ref=first if i > 0 else None),
+            lambda path: check_image(path, refs), sd, get_settings().picture_retries)
         if i == 0:
             first = storage.abs_path(rel)
         a = Asset(project_id=project.id, kind="image", path=rel, shot_id=shot.id,
                   meta={"seed": sd, "prompt": p, "refs": [c.key for c in chars],
                         "backend": runtime_value(db, "gen_backend"),
+                        **({"quality": qc} if qc else {}),
                         **({"pose": label} if end_prompt else {})})
         db.add(a)
         db.flush()
@@ -443,11 +473,15 @@ def shot_clip(db: Session, shot: Shot, seed: int | None = None, on_tick=None) ->
         if video_model(db).startswith("14b"):
             end_img = db.get(Asset, src_shot.selected_images[1])
     prompt = compose_video_prompt(project, motion, action)
-    rel = generate_clip(db, project, prompt, storage.abs_path(img.path),
-                        f"projects/{project.id}/ep{ep.number}/clips", seed, on_tick, action=action,
-                        end_image=storage.abs_path(end_img.path) if end_img else None)
+    seed = seed if seed is not None else random.randint(1, 2**30)
+    rel, seed, qc = _best_of(
+        db, lambda seed_: generate_clip(db, project, prompt, storage.abs_path(img.path),
+                                        f"projects/{project.id}/ep{ep.number}/clips", seed_, on_tick, action=action,
+                                        end_image=storage.abs_path(end_img.path) if end_img else None),
+        check_clip, seed, get_settings().clip_retries)
     a = Asset(project_id=project.id, kind="video", path=rel, shot_id=shot.id,
-              meta={"prompt": prompt, "from_image": img.id, "action": action, "model": video_model(db),
+              meta={"prompt": prompt, "from_image": img.id, "action": action, "model": video_model(db), "seed": seed,
+                    **({"quality": qc} if qc else {}),
                     **({"to_image": end_img.id} if end_img else {})})
     db.add(a)
     db.flush()
@@ -464,12 +498,16 @@ def character_master(db: Session, character: Character, seed: int | None = None,
         f"{desc}, "
         "full body character reference sheet, standing, front view, neutral pose, plain light grey studio background",
     )
-    rel = generate_image(db, project, prompt, [], f"projects/{project.id}/characters", seed,
-                         f"{character.name} master", on_tick)
+    seed = seed if seed is not None else random.randint(1, 2**30)
+    rel, seed, qc = _best_of(db, lambda sd: generate_image(db, project, prompt, [], f"projects/{project.id}/characters",
+                                                           sd, f"{character.name} master", on_tick),
+                             check_image, seed, get_settings().picture_retries)
     a = Asset(project_id=project.id, kind="master", path=rel, meta={"prompt": prompt, "character_id": character.id,
-                                                                 "backend": runtime_value(db, "gen_backend")})
+                                                                 "backend": runtime_value(db, "gen_backend"),
+                                                                 "seed": seed, **({"quality": qc} if qc else {})})
     db.add(a)
     db.flush()
     character.master_asset_id = a.id  # newest becomes the master; older ones stay under "Edit"
+    character.approved = False  # a new face needs your OK before the one-click episode uses it
     db.commit()
     return a.id

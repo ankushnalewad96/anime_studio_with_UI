@@ -66,6 +66,7 @@ def init_db() -> None:
 _NEW_COLUMNS = {
     "shots": {"action": "BOOLEAN", "end_prompt": "TEXT DEFAULT ''"},
     "projects": {"languages": "JSON", "look": "VARCHAR(30) DEFAULT ''"},
+    "characters": {"approved": "BOOLEAN DEFAULT FALSE"},
     "speakers": {"gender": "VARCHAR(10) DEFAULT ''", "voices": "JSON"},
     "lines": {"emotion": "TEXT DEFAULT ''"},
 }

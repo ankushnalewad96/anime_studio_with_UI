@@ -40,7 +40,7 @@ def _asset_url(db: Session, aid: int | None) -> str | None:
 def character(db: Session, c: Character) -> dict:
     return {"id": c.id, "key": c.key, "name": c.name, "description": c.description, "aliases": c.aliases or [],
             "master_asset_id": c.master_asset_id, "master_url": _asset_url(db, c.master_asset_id),
-            "master_placeholder": is_placeholder(db, c.master_asset_id)}
+            "master_placeholder": is_placeholder(db, c.master_asset_id), "approved": bool(c.approved)}
 
 
 def speaker(s: Speaker) -> dict:

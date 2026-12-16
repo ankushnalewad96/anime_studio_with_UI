@@ -177,8 +177,13 @@ function CharacterCard({ c, reload, notify, jobs }: { c: Character; reload: () =
     <div className="card char-card">
       <div className="thumb">{c.master_url ? <img src={c.master_url} alt={c.name} /> : <div className="empty">No master picture</div>}</div>
       <h3>{c.name} <span className="chip">{c.key}</span>
-        {c.master_placeholder && <span className="chip test" title="Made in Test mode. Click Generate (GPU mode) or Upload to replace it.">test picture</span>}</h3>
+        {c.master_placeholder && <span className="chip test" title="Made in Test mode. Click Generate (GPU mode) or Upload to replace it.">test picture</span>}
+        {c.master_url && !c.master_placeholder && (c.approved
+          ? <span className="chip ok" title="This face is used in every shot">✓ approved</span>
+          : <span className="chip test" title="The one-click episode waits until you approve this face">needs your OK</span>)}</h3>
       <div className="row gap wrap">
+        {c.master_url && !c.master_placeholder && !c.approved && !busy &&
+          <button className="primary" onClick={() => api.patch(`/characters/${c.id}`, { approved: true }).then(reload).catch(notify)}>✓ Approve face</button>}
         <button onClick={() => fileRef.current?.click()}>Upload</button>
         <button disabled={busy} onClick={() => api.post(`/characters/${c.id}/generate-master`).then(jobs.refresh).catch(notify)}>
           {busy ? "Generating…" : "Generate"}
@@ -423,6 +428,8 @@ function EpisodePage({ id, go, notify, jobs }: { id: number; go: (s: string) => 
           <label className="check"><input type="checkbox" checked={animate} onChange={(e) => setAnimate(e.target.checked)} /> AI clips for every shot (not only motion shots)</label>}
         <label className="check"><input type="checkbox" checked={redoImages} onChange={(e) => setRedoImages(e.target.checked)} /> replace old pictures</label>
         <button className="primary" onClick={() => act(`/episodes/${ep.id}/produce`, { ...range, animate, redo_images: redoImages })}>▶ Make everything</button>
+        <button className="primary" title="All shots: pictures, clips, voices, video, then the dubbed languages. Bad pictures and clips are remade by themselves."
+          onClick={() => act(`/episodes/${ep.id}/produce`, { animate, redo_images: redoImages })}>▶▶ Make the whole episode</button>
         <span className="muted">or step by step:</span>
         <button onClick={() => act(`/episodes/${ep.id}/voices`, range)}>Voices</button>
         <button onClick={() => act(`/episodes/${ep.id}/render`, range)}>Edit video</button>
@@ -745,6 +752,7 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
   const [imageModel, setImageModel] = useState("klein4b");
   const [upscale, setUpscale] = useState(true);
   const [clipHd, setClipHd] = useState(true);
+  const [autoCheck, setAutoCheck] = useState(true);
   const [password, setPassword] = useState("");
   const [videoPassword, setVideoPassword] = useState("");
   const [voiceUrl, setVoiceUrl] = useState("");
@@ -756,13 +764,13 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
       const i = await api.get<SystemInfo>("/system");
       setInfo(i); setBackend(i.gen_backend); setUrls(i.comfyui_urls); setVideoUrls(i.comfyui_video_urls);
       setClipMode(i.clip_mode); setLowVram(i.low_vram); setVideoModel(i.video_model ?? "5b");
-      setImageModel(i.image_model ?? "klein4b"); setUpscale(i.upscale ?? true); setClipHd(i.clip_hd ?? true); setVoiceUrl(i.voice_url ?? "");
+      setImageModel(i.image_model ?? "klein4b"); setUpscale(i.upscale ?? true); setClipHd(i.clip_hd ?? true); setAutoCheck(i.auto_check ?? true); setVoiceUrl(i.voice_url ?? "");
     } catch (e) { notify(e); } finally { setChecking(false); }
   }, [notify]);
   useEffect(() => { load(); }, [load]);
   const save = () => api.put("/system/settings", {
     gen_backend: backend, comfyui_urls: urls, comfyui_video_urls: videoUrls, clip_mode: clipMode, low_vram: lowVram,
-    video_model: videoModel, image_model: imageModel, upscale, clip_hd: clipHd, voice_url: voiceUrl,
+    video_model: videoModel, image_model: imageModel, upscale, clip_hd: clipHd, auto_check: autoCheck, voice_url: voiceUrl,
     ...(voicePassword ? { voice_password: voicePassword } : {}),
     // passwords are only sent when you type a new one
     ...(password ? { comfyui_password: password } : {}),
@@ -796,6 +804,9 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
         </select>
         <label className="check"><input type="checkbox" checked={upscale} onChange={(e) => setUpscale(e.target.checked)} />
           Sharpen pictures to full HD (1920 × 1080) with Real-ESRGAN</label>
+        <label className="check"><input type="checkbox" checked={autoCheck} onChange={(e) => setAutoCheck(e.target.checked)} />
+          Automatic quality check: remake black, blurry or frozen results and faces that don't match
+          {info?.face_check === false && <span className="muted"> (face check off: face models not installed)</span>}</label>
         <label className="check"><input type="checkbox" checked={lowVram} onChange={(e) => setLowVram(e.target.checked)} />
           Small GPU (6 to 8 GB): keep the text encoder in normal RAM</label>
       </div>

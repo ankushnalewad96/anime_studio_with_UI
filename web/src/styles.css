@@ -103,3 +103,4 @@ details summary { cursor: pointer; }
 .table.dubs audio { width: 200px; }
 .job.cancelled b { color: var(--muted, #999); text-decoration: line-through; }
 button.danger { background: #5a1d28; border-color: #8a2a3a; color: #ffd0d6; }
+.chip.ok { color: #8be0a4; }

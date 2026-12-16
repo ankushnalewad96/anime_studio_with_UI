@@ -36,6 +36,14 @@ RUN if [ "$INSTALL_AI" = "1" ]; then \
 RUN mkdir -p /app/fonts && curl -fsSL -o /app/fonts/Poppins-ExtraBold.ttf \
     "https://github.com/google/fonts/raw/main/ofl/poppins/Poppins-ExtraBold.ttf" || true
 
+# Face check models from OpenCV Zoo: YuNet detector (MIT) and SFace recognizer (Apache 2.0)
+RUN mkdir -p /app/models/faces && cd /app/models/faces && \
+    curl -fsSL -o face_detection_yunet_2023mar.onnx \
+      "https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx" && \
+    curl -fsSL -o face_recognition_sface_2021dec.onnx \
+      "https://github.com/opencv/opencv_zoo/raw/main/models/face_recognition_sface/face_recognition_sface_2021dec.onnx" \
+    || echo "Face models not downloaded: the face check will be skipped"
+
 COPY backend/app ./app
 COPY backend/tests ./tests
 COPY episodes /episodes

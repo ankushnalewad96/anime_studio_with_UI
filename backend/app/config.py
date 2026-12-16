@@ -73,6 +73,11 @@ class Settings(BaseSettings):
     video14_hd_width: int = 1280
     video14_hd_height: int = 720
     clip_hd: bool = True
+    # Automatic quality checks: bad pictures/clips are remade by themselves (Settings page)
+    auto_check: bool = True
+    picture_retries: int = 2   # extra tries for a black/blurry/wrong-face picture
+    clip_retries: int = 1      # extra tries for a frozen or black clip (clips are expensive)
+    face_model_dir: str = "/app/models/faces"
     video14_frames: int = 81  # 81 frames at 16 fps = 5 seconds
     video14_fps: int = 16
     video14_steps: int = 20

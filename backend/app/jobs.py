@@ -369,6 +369,24 @@ def _produce(db, job, progress, tick):
                     master_jobs[c.id] = j.id
                     created.append(j.id)
 
+    if real_mode:
+        # The one manual step: you approve each face once. New or changed faces stop the run here.
+        needed: dict[int, Character] = {}
+        for s in shots:
+            try:
+                for c in resolve_refs(db, ep.project, s.refs or []):
+                    if c.master_asset_id or c.id in master_jobs:
+                        needed[c.id] = c
+            except Exception:
+                pass
+        waiting = [c.name for c in needed.values() if c.id in master_jobs or not c.approved]
+        if waiting:
+            made = [needed[i].name for i in master_jobs]
+            raise UserFacingError(
+                (f"Making new faces for {', '.join(made)}. " if made else "")
+                + f"Waiting for your OK on these faces: {', '.join(waiting)}. Open the series page, check each "
+                "character's picture and press Approve (or Generate for a new one), then press the button again.")
+
     for s in shots:
         if s.reuse_of:
             continue
@@ -406,6 +424,12 @@ def _produce(db, job, progress, tick):
     r = create_job(db, "render_episode", {"episode_id": ep.id, "shot_numbers": nums}, project_id=ep.project_id,
                    episode_id=ep.id, depends_on=list(img_jobs.values()) + clip_jobs + [v.id])
     created.append(r.id)
+    langs = [x for x in (ep.project.languages or []) if x != "en"]
+    if langs and acting is not None and job.params.get("dubs", True):
+        # Dubbed versions follow by themselves: translate -> voices -> video + YouTube audio track
+        d = create_job(db, "dub", {"episode_id": ep.id, "shot_numbers": nums, "langs": langs},
+                       project_id=ep.project_id, episode_id=ep.id, depends_on=[r.id])
+        created.append(d.id)
     progress(1.0, f"Queued {len(created)} jobs")
     return {"jobs": created, "render_job": r.id}
 

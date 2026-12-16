@@ -119,3 +119,4 @@ watchfiles==1.3.0
 weasel==1.1.0
 websockets==17.4
 wrapt==2.5.2
+opencv-python-headless==5.1.0.95

@@ -54,7 +54,8 @@ def system(db: Session = Depends(get_db)):
 
     from .pipeline.backends.workflows import UPSCALE_FILE
     from .pipeline.generate import (clip_mode, comfy_client, image_model, image_size, is_low_vram, server_urls,
-                                    upscale_size, video_model, clip_hd)
+                                    upscale_size, video_model, clip_hd, _truthy)
+    from .pipeline.quality import face_models_ready
 
     s = get_settings()
     w, h = image_size(db)
@@ -73,6 +74,8 @@ def system(db: Session = Depends(get_db)):
         else s.video_workflow,
         "video_model": video_model(db),
         "clip_hd": clip_hd(db),
+        "auto_check": _truthy(runtime_value(db, "auto_check")),
+        "face_check": face_models_ready(),
         "tts_backend": s.tts_backend,
         "queue_mode": s.queue_mode,
         "has_password": bool(runtime_value(db, "comfyui_password")),
@@ -145,6 +148,7 @@ class SettingsIn(BaseModel):
     image_model: str | None = None
     upscale: bool | None = None
     clip_hd: bool | None = None
+    auto_check: bool | None = None
     voice_url: str | None = None
     voice_password: str | None = None
 
@@ -242,6 +246,7 @@ class CharacterIn(BaseModel):
     name: str | None = None
     description: str | None = None
     aliases: list[str] | None = None
+    approved: bool | None = None
 
 
 @router.post("/projects/{pid}/characters")
@@ -279,7 +284,7 @@ async def upload_master(cid: int, file: UploadFile = File(...), db: Session = De
     a = Asset(project_id=c.project_id, kind="master", path=rel, meta={"character_id": c.id, "uploaded": True, "backend": "upload"})
     db.add(a)
     db.flush()
-    c.master_asset_id = a.id
+    c.master_asset_id, c.approved = a.id, False
     db.commit()
     return ser.character(db, c)
 
@@ -299,7 +304,7 @@ class PickIn(BaseModel):
 def pick_master(cid: int, body: PickIn, db: Session = Depends(get_db)):
     c = _get(db, Character, cid)
     _get(db, Asset, body.asset_id)
-    c.master_asset_id = body.asset_id
+    c.master_asset_id, c.approved = body.asset_id, False
     db.commit()
     return ser.character(db, c)
 
@@ -510,6 +515,7 @@ class RangeIn(BaseModel):
     redo: bool = False
     redo_images: bool = False  # replace pictures that already exist (e.g. test-mode placeholders)
     animate: bool = True
+    dubs: bool = True  # also make the dubbed versions (the series' languages) when a voice server is set
     lang: str = "en"
 
 
@@ -634,7 +640,8 @@ def produce(eid: int, body: RangeIn | None = None, db: Session = Depends(get_db)
     ep = _get(db, Episode, eid)
     return ser.job(create_job(db, "produce", {"episode_id": ep.id, "shot_numbers": _numbers(ep, body),
                                               "animate": body.animate if body else True,
-                                              "redo_images": bool(body and body.redo_images)},
+                                              "redo_images": bool(body and body.redo_images),
+                                              "dubs": body.dubs if body else True},
                               project_id=ep.project_id, episode_id=ep.id))
 
 
