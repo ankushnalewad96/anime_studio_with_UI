@@ -78,6 +78,9 @@ class Settings(BaseSettings):
     auto_train: bool = True    # train each approved character's face once on the pod (needs the voice server)
     picture_retries: int = 2   # extra tries for a black/blurry/wrong-face picture
     clip_retries: int = 1      # extra tries for a frozen or black clip (clips are expensive)
+    clip_takes: int = 1        # versions made of every clip; the quality check keeps the best (1 to 3)
+    smooth_motion: bool = True # interpolate 16 fps AI clips to smooth 30 fps when editing (CPU, free)
+    gpu_price_per_hour: float = 0.74  # for the cost estimate (RunPod RTX PRO 4500)
     face_model_dir: str = "/app/models/faces"
     video14_frames: int = 81  # 81 frames at 16 fps = 5 seconds
     video14_fps: int = 16

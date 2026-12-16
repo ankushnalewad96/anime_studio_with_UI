@@ -173,6 +173,34 @@ def _still_segment(img: Path, dur: float, out: Path, W: int, H: int, fps: int, z
          "-preset", "veryfast", "-crf", "18", "-an", str(out)])
 
 
+def _fps(path: Path) -> float:
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=r_frame_rate",
+                        "-of", "csv=p=0", str(path)], capture_output=True, text=True)
+    try:
+        num, den = r.stdout.strip().split("/")
+        return float(num) / float(den)
+    except (ValueError, ZeroDivisionError):
+        return 0.0
+
+
+def smooth_clip(clip: Path, fps: int) -> Path:
+    """Wan makes 16 fps clips; make the in-between frames (motion-compensated, free, on the CPU) so the
+    motion is smooth at the video's frame rate. Done once per clip and kept next to it."""
+    out = clip.with_name(f"{clip.stem}.smooth{fps}.mp4")
+    if out.exists() and out.stat().st_mtime >= clip.stat().st_mtime:
+        return out
+    src = _fps(clip)
+    if not src or src >= fps - 1:
+        return clip
+    try:
+        _ff(["-i", str(clip), "-vf", f"minterpolate=fps={fps}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1",
+             "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-an", str(out)])
+        return out
+    except Exception as e:  # noqa: BLE001  (a failed smoothing never stops the episode)
+        log.warning("Could not smooth %s: %s", clip.name, e)
+        return clip
+
+
 def _clip_segment(clip: Path, dur: float, out: Path, W: int, H: int, fps: int, extra: str,
                   speed: float = 1.0) -> None:
     pre = f"setpts=PTS/{speed:.3f}," if abs(speed - 1.0) > 0.01 else ""
@@ -184,6 +212,23 @@ def _clip_segment(clip: Path, dur: float, out: Path, W: int, H: int, fps: int, e
 
 def render_segments(db, placed: list[Placed], all_shots: dict[int, Shot], work: Path, W: int, H: int, fps: int,
                     progress=None) -> list[Path]:
+    from ..runtime import runtime_value
+
+    smooth = str(runtime_value(db, "smooth_motion")).lower() in ("true", "1", "yes", "on")
+    if smooth:  # smooth every calm clip first, several at once (each one uses one CPU core)
+        import os
+        from concurrent.futures import ThreadPoolExecutor
+
+        todo = set()
+        for p in placed:
+            _, clip = _visuals(db, p.shot, all_shots)
+            if clip and not is_action(p.shot):
+                todo.add(clip)
+        if todo:
+            if progress:
+                progress(0.0, f"Smoothing the motion of {len(todo)} clips (once per clip)")
+            with ThreadPoolExecutor(max_workers=max(1, (os.cpu_count() or 2) - 1)) as ex:
+                list(ex.map(lambda c: smooth_clip(c, fps), todo))
     segs: list[Path] = []
     for n, p in enumerate(placed):
         shot = p.shot
@@ -222,6 +267,8 @@ def render_segments(db, placed: list[Placed], all_shots: dict[int, Shot], work: 
                     _ff(["-sseof", "-0.1", "-i", str(src), "-frames:v", "1", "-update", "1", str(last)])
                     _still_segment(last, d, out, W, H, fps, True, extra)
                 else:
+                    if smooth and not action:  # fights stay crisp; calm shots get smooth in-between frames
+                        src = smooth_clip(src, fps)
                     _clip_segment(src, d, out, W, H, fps, extra, speed=speed)
             elif kind == "move":
                 move = camera_move(shot.motion_prompt)

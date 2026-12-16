@@ -411,6 +411,17 @@ function EpisodePage({ id, go, notify, jobs }: { id: number; go: (s: string) => 
   const [to, setTo] = useState(8);
   const [animate, setAnimate] = useState(true);
   const [redoImages, setRedoImages] = useState(false);
+  type Est = { hours: number; cost: number; pictures: number; clips: number; train_faces: string[]; minutes: Record<string, number> };
+  const [est, setEst] = useState<Est | null>(null);
+  const [estAll, setEstAll] = useState<Est | null>(null);
+  useEffect(() => {
+    if (!ep) return;
+    const q = `animate=${animate}&redo_images=${redoImages}`;
+    api.get<Est>(`/episodes/${ep.id}/estimate?shot_from=${from}&shot_to=${to}&${q}`).then(setEst).catch(() => setEst(null));
+    api.get<Est>(`/episodes/${ep.id}/estimate?${q}`).then(setEstAll).catch(() => setEstAll(null));
+  }, [ep?.id, from, to, animate, redoImages, ep?.shots.length]);
+  const estText = (e: Est | null) => e ? `≈ ${e.hours} h on the GPU, about $${e.cost}` +
+    (e.train_faces.length ? ` (includes training ${e.train_faces.join(", ")} once)` : "") : "";
   const [scene, setScene] = useState<number | "all">("all");
   const [cfg, setCfg] = useState<AppConfig | null>(null);
   useEffect(() => { api.get<AppConfig>("/config").then(setCfg).catch(() => {}); }, []);
@@ -469,6 +480,8 @@ function EpisodePage({ id, go, notify, jobs }: { id: number; go: (s: string) => 
         <button className="primary" onClick={() => act(`/episodes/${ep.id}/produce`, { ...range, animate, redo_images: redoImages })}>▶ Make everything</button>
         <button className="primary" title="All shots: pictures, clips, voices, video, then the dubbed languages. Bad pictures and clips are remade by themselves."
           onClick={() => act(`/episodes/${ep.id}/produce`, { animate, redo_images: redoImages })}>▶▶ Make the whole episode</button>
+        {est && <span className="muted" title={`Pictures ${est.minutes.pictures} min · clips ${est.minutes.clips} min · faces ${est.minutes.faces} min · voices ${est.minutes.voices} min (rough estimate; real times show in Jobs)`}>
+          Shots {from}–{to}: {estText(est)} · whole episode: {estText(estAll)}</span>}
         <span className="muted">or step by step:</span>
         <button onClick={() => act(`/episodes/${ep.id}/voices`, range)}>Voices</button>
         <button onClick={() => act(`/episodes/${ep.id}/render`, range)}>Edit video</button>
@@ -793,6 +806,9 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
   const [clipHd, setClipHd] = useState(true);
   const [autoCheck, setAutoCheck] = useState(true);
   const [autoTrain, setAutoTrain] = useState(true);
+  const [takes, setTakes] = useState(1);
+  const [smooth, setSmooth] = useState(true);
+  const [price, setPrice] = useState(0.74);
   const [password, setPassword] = useState("");
   const [videoPassword, setVideoPassword] = useState("");
   const [voiceUrl, setVoiceUrl] = useState("");
@@ -804,13 +820,14 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
       const i = await api.get<SystemInfo>("/system");
       setInfo(i); setBackend(i.gen_backend); setUrls(i.comfyui_urls); setVideoUrls(i.comfyui_video_urls);
       setClipMode(i.clip_mode); setLowVram(i.low_vram); setVideoModel(i.video_model ?? "5b");
-      setImageModel(i.image_model ?? "klein4b"); setUpscale(i.upscale ?? true); setClipHd(i.clip_hd ?? true); setAutoCheck(i.auto_check ?? true); setAutoTrain(i.auto_train ?? true); setVoiceUrl(i.voice_url ?? "");
+      setImageModel(i.image_model ?? "klein4b"); setUpscale(i.upscale ?? true); setClipHd(i.clip_hd ?? true); setAutoCheck(i.auto_check ?? true); setAutoTrain(i.auto_train ?? true); setTakes(i.clip_takes ?? 1);
+      setSmooth(i.smooth_motion ?? true); setPrice(i.gpu_price_per_hour ?? 0.74); setVoiceUrl(i.voice_url ?? "");
     } catch (e) { notify(e); } finally { setChecking(false); }
   }, [notify]);
   useEffect(() => { load(); }, [load]);
   const save = () => api.put("/system/settings", {
     gen_backend: backend, comfyui_urls: urls, comfyui_video_urls: videoUrls, clip_mode: clipMode, low_vram: lowVram,
-    video_model: videoModel, image_model: imageModel, upscale, clip_hd: clipHd, auto_check: autoCheck, auto_train: autoTrain, voice_url: voiceUrl,
+    video_model: videoModel, image_model: imageModel, upscale, clip_hd: clipHd, auto_check: autoCheck, auto_train: autoTrain, clip_takes: takes, smooth_motion: smooth, gpu_price_per_hour: price, voice_url: voiceUrl,
     ...(voicePassword ? { voice_password: voicePassword } : {}),
     // passwords are only sent when you type a new one
     ...(password ? { comfyui_password: password } : {}),
@@ -872,6 +889,16 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
           {videoModel.startsWith("14b") && (
             <label className="check"><input type="checkbox" checked={clipHd} onChange={(e) => setClipHd(e.target.checked)} />
               HD clips (1280 × 720): much sharper, about 2 to 3 times slower. Off = 832 × 480.</label>)}
+          <label>Versions of every clip (the quality check keeps the best one; each extra version costs GPU time)</label>
+          <select value={takes} onChange={(e) => setTakes(+e.target.value)}>
+            <option value={1}>1 (best value; a bad clip is still remade by itself)</option>
+            <option value={2}>2 (better picks, about twice the clip cost)</option>
+            <option value={3}>3 (best, most expensive)</option>
+          </select>
+          <label className="check"><input type="checkbox" checked={smooth} onChange={(e) => setSmooth(e.target.checked)} />
+            Smooth motion: add in-between frames to calm clips when editing (free, on this PC's CPU, about 1 min per clip once)</label>
+          <label>GPU price per hour, for the cost estimate ($)</label>
+          <input type="number" step="0.01" min={0} value={price} onChange={(e) => setPrice(+e.target.value)} />
           <label>GPU address for clips only (for example your RunPod pod). Empty = same as pictures.</label>
           <input value={videoUrls} onChange={(e) => setVideoUrls(e.target.value)} placeholder="https://abc123-8188.proxy.runpod.net" />
           <label>Password for the clip GPU (the COMFYUI_PASSWORD you set on RunPod)

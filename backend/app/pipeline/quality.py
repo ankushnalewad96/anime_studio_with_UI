@@ -160,7 +160,7 @@ def clip_frames(path: Path, fps: int = 8, size: tuple[int, int] = (160, 90)) -> 
     return np.frombuffer(r.stdout, np.uint8).reshape(-1, h, w)
 
 
-def check_clip(path: Path) -> Check:
+def check_clip(path: Path, masters: list[Path] | None = None) -> Check:
     c = Check()
     try:
         frames = clip_frames(path)
@@ -179,4 +179,26 @@ def check_clip(path: Path) -> Check:
         c.fail("black")
     elif motion < MOTION_MIN:
         c.fail("almost no motion")
+    # Faces drift during a clip: compare the middle and last frames with the character's master
+    if c.ok and masters and len(masters) == 1 and face_models_ready():
+        sims = []
+        for at in ("50%", "last"):
+            frame = path.with_suffix(f".{'mid' if at == '50%' else 'end'}.png")
+            try:
+                args = ["-sseof", "-0.2"] if at == "last" else ["-ss", f"{max(0.0, len(frames) / 16):.2f}"]
+                subprocess.run(["ffmpeg", "-v", "error", "-y", *args, "-i", str(path), "-frames:v", "1", str(frame)],
+                               check=True)
+                s = face_similarity(frame, masters[0])
+                if s is not None:
+                    sims.append(s)
+            except Exception:  # noqa: BLE001
+                pass
+            finally:
+                frame.unlink(missing_ok=True)
+        if sims:
+            sim = sum(sims) / len(sims)
+            c.details["face"] = sim
+            c.score += sim
+            if sim < FACE_MIN:
+                c.fail("face changes during the clip", 0.5)
     return c

@@ -76,6 +76,9 @@ def system(db: Session = Depends(get_db)):
         "clip_hd": clip_hd(db),
         "auto_check": _truthy(runtime_value(db, "auto_check")),
         "auto_train": _truthy(runtime_value(db, "auto_train")),
+        "clip_takes": int(runtime_value(db, "clip_takes") or 1),
+        "smooth_motion": _truthy(runtime_value(db, "smooth_motion")),
+        "gpu_price_per_hour": float(runtime_value(db, "gpu_price_per_hour") or 0),
         "face_check": face_models_ready(),
         "tts_backend": s.tts_backend,
         "queue_mode": s.queue_mode,
@@ -151,6 +154,9 @@ class SettingsIn(BaseModel):
     clip_hd: bool | None = None
     auto_check: bool | None = None
     auto_train: bool | None = None
+    clip_takes: int | None = None
+    smooth_motion: bool | None = None
+    gpu_price_per_hour: float | None = None
     voice_url: str | None = None
     voice_password: str | None = None
 
@@ -168,6 +174,8 @@ def update_settings(body: SettingsIn, db: Session = Depends(get_db)):
                 raise HTTPException(400, "image_model must be klein4b, qwen or qwen_fast")
             if k == "video_model" and v not in ("5b", "14b", "14b_smart", "14b_fast"):
                 raise HTTPException(400, "video_model must be 5b, 14b, 14b_smart or 14b_fast")
+            if k == "clip_takes" and v not in (1, 2, 3):
+                raise HTTPException(400, "clip_takes must be 1, 2 or 3")
             if k == "clip_mode" and v not in ("ai", "zoom"):
                 raise HTTPException(400, "clip_mode must be ai or zoom")
             set_runtime_value(db, k, v.strip() if isinstance(v, str) else v)
@@ -686,6 +694,16 @@ def produce(eid: int, body: RangeIn | None = None, db: Session = Depends(get_db)
                                               "redo_images": bool(body and body.redo_images),
                                               "dubs": body.dubs if body else True},
                               project_id=ep.project_id, episode_id=ep.id))
+
+
+@router.get("/episodes/{eid}/estimate")
+def estimate_cost(eid: int, shot_from: int | None = None, shot_to: int | None = None, redo_images: bool = False,
+                  animate: bool = True, db: Session = Depends(get_db)):
+    from .pipeline.estimate import estimate
+
+    ep = _get(db, Episode, eid)
+    nums = _numbers(ep, RangeIn(shot_from=shot_from, shot_to=shot_to))
+    return estimate(db, ep, nums, redo_images, animate)
 
 
 class ShortIn(BaseModel):

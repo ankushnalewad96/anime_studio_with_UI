@@ -90,3 +90,27 @@ def test_one_click_waits_for_face_approval(tmp_path):
             assert j["status"] == "done", j["error"]
         finally:
             c.put("/api/system/settings", json={"gen_backend": "mock", "comfyui_urls": ""})
+
+
+def test_cost_estimate():
+    from pathlib import Path
+
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    pack = Path(__file__).resolve().parents[2] / "episodes" / "ep01" / "production_pack.md"
+    with TestClient(app) as c:
+        p = c.post("/api/projects", json={"name": "Cost"}).json()
+        eid = c.post(f"/api/projects/{p['id']}/import", files={"file": ("p.md", pack.read_bytes())}).json()["episode_id"]
+        c.put("/api/system/settings", json={"image_model": "qwen", "video_model": "14b_smart", "clip_mode": "ai",
+                                            "clip_takes": 2, "gpu_price_per_hour": 0.74})
+        try:
+            e8 = c.get(f"/api/episodes/{eid}/estimate", params={"shot_from": 1, "shot_to": 8}).json()
+            eall = c.get(f"/api/episodes/{eid}/estimate").json()
+            assert e8["pictures"] == 16 and e8["clips"] == 8 and 0 < e8["cost"] < eall["cost"]
+            assert eall["cost"] == round(eall["hours"] * 0.74, 2) or abs(eall["cost"] - eall["hours"] * 0.74) < 0.1
+            print("whole episode estimate:", eall)
+            assert c.put("/api/system/settings", json={"clip_takes": 5}).status_code == 400
+        finally:
+            c.put("/api/system/settings", json={"image_model": "klein4b", "video_model": "5b", "clip_takes": 2})

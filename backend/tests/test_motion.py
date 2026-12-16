@@ -132,3 +132,17 @@ def test_look_setting_api():
         assert c.patch(f"/api/projects/{p['id']}", json={"look": "donghua"}).json()["look"] == "donghua"
         assert c.patch(f"/api/projects/{p['id']}", json={"look": "nope"}).status_code == 400
         assert any(x["key"] == "donghua" for x in c.get("/api/looks").json())
+
+
+def test_smooth_clip(tmp_path):
+    import subprocess
+
+    from app.pipeline.assemble import _fps, smooth_clip
+
+    src = tmp_path / "c.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=16", "-t", "1",
+                    "-pix_fmt", "yuv420p", str(src)], check=True)
+    out = smooth_clip(src, 30)
+    assert out != src and abs(_fps(out) - 30) < 0.5
+    assert smooth_clip(src, 30) == out  # done once, then reused
+    assert smooth_clip(out, 30) == out  # already smooth

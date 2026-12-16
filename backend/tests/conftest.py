@@ -11,5 +11,6 @@ os.environ.update(
     GEN_BACKEND="mock",
     TTS_BACKEND="silent",
     USE_WHISPER="false",
+    SMOOTH_MOTION="false",  # tested on its own in test_motion (slow on CPU)
 )
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))

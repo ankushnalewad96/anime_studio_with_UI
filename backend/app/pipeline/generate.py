@@ -33,6 +33,13 @@ VIDEO_LIFE = (
     "moves head, shoulders and hands naturally with changing facial expression, hair and clothes move, "
     "light and particles drift, and the camera keeps moving smoothly"
 )
+CLOSEUP_MOTION = ("Soft emotional close-up: the eyes blink slowly and shimmer, a small change of expression, "
+                  "the camera pushes in very slowly")
+CLOSEUP_LIFE = (
+    "Subtle cinematic donghua motion: individual hair strands and clothes sway gently in a soft breeze, natural "
+    "breathing and slow blinking, light glints in the eyes, floating particles and petals drift through the light, "
+    "very slow smooth push-in, the face stays perfectly consistent"
+)
 AUTO_MOTION = ("The people in the picture come alive: natural acting that fits the moment, small gestures and "
                "expression changes, the camera slowly pushes in")
 # Words that tell Wan to freeze; swapped for small living movements
@@ -86,11 +93,11 @@ def _liven(text: str) -> str:
     return text.strip().strip(",").strip()
 
 
-def compose_video_prompt(project: Project, motion: str, action: bool = False) -> str:
+def compose_video_prompt(project: Project, motion: str, action: bool = False, closeup: bool = False) -> str:
     look = get_look(project)
     style = _liven(look["video"] if look else ((project.video_style or "").strip() or DEFAULT_VIDEO_STYLE))
     motion = _liven(motion).rstrip(".")
-    motion = f"{motion}. {VIDEO_ACTION if action else VIDEO_LIFE}"
+    motion = f"{motion}. {VIDEO_ACTION if action else (CLOSEUP_LIFE if closeup else VIDEO_LIFE)}"
     return f"{motion}. {style}"
 
 
@@ -309,6 +316,14 @@ def _truthy(v) -> bool:
     return v is True or str(v).strip().lower() in ("1", "true", "yes", "on")
 
 
+def clip_takes(db: Session) -> int:
+    """How many versions of each clip to make; the quality check keeps the best one."""
+    try:
+        return max(1, min(3, int(runtime_value(db, "clip_takes") or 1)))
+    except (TypeError, ValueError):
+        return 1
+
+
 def clip_hd(db: Session) -> bool:
     """Make 14B clips at 1280x720 instead of 832x480."""
     return _truthy(runtime_value(db, "clip_hd"))
@@ -384,13 +399,14 @@ def _server(db: Session, kind: str) -> str:
 # ---------------------------------------------------------------------------
 # Shot level helpers used by the job runner
 # ---------------------------------------------------------------------------
-def _best_of(db: Session, make, check, seed: int, retries: int) -> tuple[str, int, dict]:
-    """Make something, check it, and remake it with a new seed while the check fails.
+def _best_of(db: Session, make, check, seed: int, retries: int, takes: int = 1) -> tuple[str, int, dict]:
+    """Make `takes` versions (more if the check fails, up to takes + retries) and keep the best.
     Returns the best try: (relative path, seed, quality info for the asset's meta)."""
     if not _truthy(runtime_value(db, "auto_check")) or runtime_value(db, "gen_backend") == "mock":
         return make(seed), seed, {}
     best = None
-    for attempt in range(retries + 1):
+    takes = max(1, takes)
+    for attempt in range(takes + retries):
         sd = seed + attempt * 7919
         rel = make(sd)
         try:
@@ -401,7 +417,7 @@ def _best_of(db: Session, make, check, seed: int, retries: int) -> tuple[str, in
         info = {**qc.as_meta(), "tries": attempt + 1}
         if best is None or qc.score > best[2]["score"]:
             best = (rel, sd, info)
-        if qc.ok:
+        if attempt + 1 >= takes and best[2]["ok"]:
             break
         log.info("Try %d failed the check (%s), making it again", attempt + 1, ", ".join(qc.problems))
     best[2]["tries"] = attempt + 1
@@ -478,19 +494,25 @@ def shot_clip(db: Session, shot: Shot, seed: int | None = None, on_tick=None) ->
     if not src_shot.selected_images:
         raise UserFacingError(f"Shot {shot.number} has no picture yet. Make the pictures first.")
     img = db.get(Asset, src_shot.selected_images[0])
-    motion = shot.motion_prompt.strip() or AUTO_MOTION  # "Still" shots get gentle living motion
     action = is_action(shot)
+    closeup = not action and bool(re.search(r"close-?up|portrait|head and shoulders", src_shot.prompt or "", re.I))
+    # "Still" shots get gentle living motion; close-ups get the soft donghua style (open models do this well)
+    motion = shot.motion_prompt.strip() or (CLOSEUP_MOTION if closeup else AUTO_MOTION)
+    try:
+        masters = _master_paths(resolve_refs(db, project, src_shot.refs or []), db)
+    except Exception:  # noqa: BLE001
+        masters = []
     end_img = None
     if (src_shot.end_prompt or "").strip() and len(src_shot.selected_images) > 1:
         if video_model(db).startswith("14b"):
             end_img = db.get(Asset, src_shot.selected_images[1])
-    prompt = compose_video_prompt(project, motion, action)
+    prompt = compose_video_prompt(project, motion, action, closeup)
     seed = seed if seed is not None else random.randint(1, 2**30)
     rel, seed, qc = _best_of(
         db, lambda seed_: generate_clip(db, project, prompt, storage.abs_path(img.path),
                                         f"projects/{project.id}/ep{ep.number}/clips", seed_, on_tick, action=action,
                                         end_image=storage.abs_path(end_img.path) if end_img else None),
-        check_clip, seed, get_settings().clip_retries)
+        lambda path: check_clip(path, masters), seed, get_settings().clip_retries, takes=clip_takes(db))
     a = Asset(project_id=project.id, kind="video", path=rel, shot_id=shot.id,
               meta={"prompt": prompt, "from_image": img.id, "action": action, "model": video_model(db), "seed": seed,
                     **({"quality": qc} if qc else {}),
