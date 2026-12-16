@@ -16,6 +16,7 @@ from ..models import Asset, Character, Project, Shot
 from ..runtime import runtime_value
 from .backends import mock
 from .looks import get_look, strip_pack_style
+from .sheets import sheet_text, shot_details
 from .quality import check_clip, check_image
 from .backends.comfyui import ComfyClient
 from .backends.workflows import (ACTION_NEGATIVE, STATIC_NEGATIVE, WAN_NEGATIVE, fill_custom, flux2_klein_graph, load_custom,
@@ -65,11 +66,14 @@ def resolve_refs(db: Session, project: Project, refs: list[str]) -> list[Charact
     return found
 
 
-def compose_image_prompt(project: Project, shot_prompt: str) -> str:
+def compose_image_prompt(project: Project, shot_prompt: str, details: str = "") -> str:
     p = shot_prompt.strip()
     look = get_look(project)
     if look:  # the series look replaces the pack's own style words
-        return f"{strip_pack_style(p)}, {look['image']}"
+        p = strip_pack_style(p)
+        return f"{p}. {details}. {look['image']}" if details else f"{p}, {look['image']}"
+    if details:
+        p = f"{p.rstrip(', .')}. {details}"
     style = (project.style_suffix or "").strip()
     if style and style[:40].lower() not in p.lower():
         p = f"{p.rstrip(', .')}, {style}"
@@ -415,8 +419,9 @@ def shot_images(db: Session, shot: Shot, count: int = 2, seed: int | None = None
     ref_labels = [c.name for c in chars if c.master_asset_id and db.get(Asset, c.master_asset_id)]
     action = is_action(shot)
     extra = f", {IMAGE_ACTION}" if action else ""
-    prompt = compose_image_prompt(project, shot.prompt.strip().rstrip(", .") + extra)
-    end_prompt = (compose_image_prompt(project, shot.end_prompt.strip().rstrip(", .") + extra)
+    details = shot_details(chars)  # every character's locked face and body, in every picture
+    prompt = compose_image_prompt(project, shot.prompt.strip().rstrip(", .") + extra, details)
+    end_prompt = (compose_image_prompt(project, shot.end_prompt.strip().rstrip(", .") + extra, details)
                   if (shot.end_prompt or "").strip() else "")
     ids = []
     base_seed = seed if seed is not None else random.randint(1, 2**30)
@@ -490,13 +495,49 @@ def shot_clip(db: Session, shot: Shot, seed: int | None = None, on_tick=None) ->
     return a.id
 
 
+def character_turnaround(db: Session, character: Character, seed: int | None = None, on_tick=None) -> int:
+    """One picture with the character from the front, side and back plus a face close-up, built from
+    the master picture. For checking every detail before approving, and for the face training."""
+    project = character.project
+    master = db.get(Asset, character.master_asset_id) if character.master_asset_id else None
+    if master is None:
+        raise UserFacingError(f"{character.name} has no master picture yet.")
+    sheet = sheet_text(character.name, character.sheet)
+    prompt = compose_image_prompt(
+        project,
+        "Character turnaround reference sheet of the exact same person as picture 1, same face, hair, body, "
+        "outfit and accessories: four views side by side on one plain light grey background, from left to right "
+        "a full-body front view, a full-body left side view, a full-body back view, and a large detailed "
+        "close-up of the face. Even studio lighting, no text, no labels",
+        f"Exact character details: {sheet}" if sheet else "",
+    )
+    seed = seed if seed is not None else random.randint(1, 2**30)
+    rel, seed, qc = _best_of(db, lambda sd: generate_image(db, project, prompt, [storage.abs_path(master.path)],
+                                                           f"projects/{project.id}/characters", sd,
+                                                           f"{character.name} turnaround", on_tick,
+                                                           ref_labels=[character.name]),
+                             check_image, seed, get_settings().picture_retries)
+    a = Asset(project_id=project.id, kind="turnaround", path=rel,
+              meta={"prompt": prompt, "character_id": character.id, "from_master": master.id, "seed": seed,
+                    "backend": runtime_value(db, "gen_backend"), **({"quality": qc} if qc else {})})
+    db.add(a)
+    db.flush()
+    character.turnaround_asset_id = a.id
+    db.commit()
+    return a.id
+
+
 def character_master(db: Session, character: Character, seed: int | None = None, on_tick=None) -> int:
     project = character.project
     desc = re.sub(r"^Use (this|these) exact[^.]*[.]\s*", "", character.description.strip())
+    sheet = sheet_text(character.name, character.sheet)
     prompt = compose_image_prompt(
         project,
         f"{desc}, "
-        "full body character reference sheet, standing, front view, neutral pose, plain light grey studio background",
+        "full body character reference picture, standing, front view, relaxed natural pose, arms slightly away "
+        "from the body, whole figure from head to shoes visible, plain light grey studio background",
+        (f"Exact character details: {sheet}. Highly detailed face, eyes, nose, ears, hair strands, hands with "
+         "five fingers, fabric texture") if sheet else "",
     )
     seed = seed if seed is not None else random.randint(1, 2**30)
     rel, seed, qc = _best_of(db, lambda sd: generate_image(db, project, prompt, [], f"projects/{project.id}/characters",

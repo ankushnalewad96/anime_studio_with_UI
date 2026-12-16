@@ -170,6 +170,7 @@ function CharacterCard({ c, reload, notify, jobs }: { c: Character; reload: () =
   const [masters, setMasters] = useState<Asset[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
   const busy = jobs.jobs.some((j) => j.type === "character_master" && j.params?.character_id === c.id && (j.status === "queued" || j.status === "running"));
+  const busySheet = jobs.jobs.some((j) => j.type === "character_turnaround" && j.params?.character_id === c.id && (j.status === "queued" || j.status === "running"));
   const loadMasters = () => api.get<Asset[]>(`/characters/${c.id}/masters`).then(setMasters).catch(notify);
   useEffect(() => { if (open) loadMasters(); }, [open, c.master_asset_id]);
 
@@ -188,8 +189,13 @@ function CharacterCard({ c, reload, notify, jobs }: { c: Character; reload: () =
         <button disabled={busy} onClick={() => api.post(`/characters/${c.id}/generate-master`).then(jobs.refresh).catch(notify)}>
           {busy ? "Generating…" : "Generate"}
         </button>
-        <button className="ghost" onClick={() => setOpen(!open)}>{open ? "Close" : "Edit"}</button>
+        {c.master_url && <button disabled={busySheet} title="Front, side and back views plus a face close-up, to check every detail"
+          onClick={() => api.post(`/characters/${c.id}/turnaround`).then(jobs.refresh).catch(notify)}>
+          {busySheet ? "Making views…" : "Front/side/back views"}</button>}
+        <button className="ghost" onClick={() => setOpen(!open)}>{open ? "Close" : "Edit details"}</button>
       </div>
+      {c.turnaround_url && <a href={c.turnaround_url} target="_blank" rel="noreferrer">
+        <img className="turnaround" src={c.turnaround_url} alt={`${c.name} front, side and back`} /></a>}
       <input ref={fileRef} type="file" accept="image/*" hidden onChange={async (e) => {
         const f = e.target.files?.[0];
         if (f) { try { await api.upload(`/characters/${c.id}/master`, f); reload(); } catch (err) { notify(err); } }
@@ -199,6 +205,7 @@ function CharacterCard({ c, reload, notify, jobs }: { c: Character; reload: () =
           <label>Description used in every prompt</label>
           <textarea rows={6} value={desc} onChange={(e) => setDesc(e.target.value)} />
           <button onClick={() => api.patch(`/characters/${c.id}`, { description: desc }).then(reload).catch(notify)}>Save</button>
+          <SheetEditor c={c} reload={reload} notify={notify} />
           {masters.length > 0 && <label>All master pictures (click to use)</label>}
           <div className="variants">
             {masters.map((a) => (
@@ -208,6 +215,32 @@ function CharacterCard({ c, reload, notify, jobs }: { c: Character; reload: () =
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+function SheetEditor({ c, reload, notify }: { c: Character; reload: () => void; notify: (e: unknown) => void }) {
+  const [fields, setFields] = useState<{ key: string; label: string; hint: string }[]>([]);
+  const [sheet, setSheet] = useState<Record<string, string>>(c.sheet ?? {});
+  useEffect(() => { api.get<{ key: string; label: string; hint: string }[]>("/sheet-fields").then(setFields).catch(() => {}); }, []);
+  useEffect(() => { setSheet(c.sheet ?? {}); }, [c.sheet]);
+  return (
+    <div className="stack sheet">
+      <div className="row between wrap">
+        <b>Character sheet (locked in every frame)</b>
+        <button className="ghost" onClick={() => api.post(`/characters/${c.id}/suggest-sheet`).then(reload).catch(notify)}>Fill suggested details</button>
+      </div>
+      <div className="sheet-grid">
+        {fields.map((f) => (
+          <label key={f.key}>{f.label}
+            {f.key === "other_outfits" || f.key === "outfit"
+              ? <textarea rows={2} placeholder={f.hint} value={sheet[f.key] ?? ""} onChange={(e) => setSheet({ ...sheet, [f.key]: e.target.value })} />
+              : <input placeholder={f.hint} value={sheet[f.key] ?? ""} onChange={(e) => setSheet({ ...sheet, [f.key]: e.target.value })} />}
+          </label>
+        ))}
+      </div>
+      <button onClick={() => api.patch(`/characters/${c.id}`, { sheet }).then(reload).catch(notify)}>Save sheet</button>
+      <div className="muted">After changing the sheet, press Generate for a new master picture, check it, then Approve.</div>
     </div>
   );
 }

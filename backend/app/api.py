@@ -247,6 +247,37 @@ class CharacterIn(BaseModel):
     description: str | None = None
     aliases: list[str] | None = None
     approved: bool | None = None
+    sheet: dict[str, str] | None = None
+
+
+@router.get("/sheet-fields")
+def sheet_fields():
+    from .pipeline.sheets import FIELDS
+
+    return [{"key": k, "label": label, "hint": hint} for k, label, hint in FIELDS]
+
+
+@router.post("/characters/{cid}/suggest-sheet")
+def suggest_sheet(cid: int, db: Session = Depends(get_db)):
+    """Fill the sheet with the details written for this series (only empty fields are filled)."""
+    from .pipeline.sheets import suggested_sheet
+
+    c = _get(db, Character, cid)
+    sug = suggested_sheet(c.key)
+    if not sug:
+        raise HTTPException(404, f"No suggested sheet for {c.name}; fill the fields yourself.")
+    c.sheet = {**sug, **{k: v for k, v in (c.sheet or {}).items() if str(v).strip()}}
+    c.approved = False
+    db.commit()
+    return ser.character(db, c)
+
+
+@router.post("/characters/{cid}/turnaround")
+def make_turnaround(cid: int, db: Session = Depends(get_db)):
+    c = _get(db, Character, cid)
+    if not c.master_asset_id:
+        raise HTTPException(400, "Make or upload the master picture first")
+    return ser.job(create_job(db, "character_turnaround", {"character_id": c.id}, project_id=c.project_id))
 
 
 @router.post("/projects/{pid}/characters")
@@ -265,6 +296,8 @@ def add_character(pid: int, body: CharacterIn, db: Session = Depends(get_db)):
 def update_character(cid: int, body: CharacterIn, db: Session = Depends(get_db)):
     c = _get(db, Character, cid)
     for k, v in body.model_dump(exclude_none=True).items():
+        if k in ("sheet", "description") and v != getattr(c, k):
+            c.approved = False  # the look changed: check the face again
         setattr(c, k, v.upper() if k == "key" else v)
     db.commit()
     return ser.character(db, c)

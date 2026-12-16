@@ -1,0 +1,48 @@
+"""Character sheets: locked details in every prompt, suggested sheets, front/side/back views."""
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from app.main import app
+from app.pipeline.sheets import shot_details, sheet_text, SUGGESTED
+
+PACK = Path(__file__).resolve().parents[2] / "episodes" / "ep01" / "production_pack.md"
+
+
+class C:
+    def __init__(self, name, sheet):
+        self.name, self.sheet = name, sheet
+
+
+def test_sheet_text():
+    t = sheet_text("Yuto", SUGGESTED["Y18"])
+    assert "176 cm tall" in t and "straight, defined nose" in t and "wearing beige" in t
+    d = shot_details([C("Yuto", SUGGESTED["Y18"]), C("Nobody", {})])
+    assert "small ears" in d and "beige" not in d and "Nobody" not in d
+
+
+def test_sheet_flow():
+    with TestClient(app) as c:
+        p = c.post("/api/projects", json={"name": "Sheets"}).json()
+        eid = c.post(f"/api/projects/{p['id']}/import", files={"file": ("p.md", PACK.read_bytes())}).json()["episode_id"]
+        chars = {ch["key"]: ch for ch in c.get(f"/api/projects/{p['id']}").json()["characters"]}
+        y = chars["Y18"]
+        r = c.post(f"/api/characters/{y['id']}/suggest-sheet").json()
+        assert r["sheet"]["height_cm"] == "176" and not r["approved"]
+        c.patch(f"/api/characters/{y['id']}", json={"approved": True})
+        r = c.patch(f"/api/characters/{y['id']}", json={"sheet": {**r["sheet"], "height_cm": "180"}}).json()
+        assert r["sheet"]["height_cm"] == "180" and not r["approved"]  # a changed sheet needs a new OK
+        assert c.post(f"/api/characters/{chars['STRANGER']['id']}/suggest-sheet").status_code == 404
+        assert c.post(f"/api/characters/{y['id']}/turnaround").status_code == 400  # no master yet
+        c.post(f"/api/characters/{y['id']}/generate-master")
+        j = c.post(f"/api/characters/{y['id']}/turnaround").json()
+        assert j["status"] == "done", j
+        y = next(ch for ch in c.get(f"/api/projects/{p['id']}").json()["characters"] if ch["key"] == "Y18")
+        assert y["turnaround_url"]
+        assert any(f["key"] == "nose" for f in c.get("/api/sheet-fields").json())
+        # the sheet goes into the shot's picture prompt
+        ep = c.get(f"/api/episodes/{eid}").json()
+        shot = next(s for s in ep["shots"] if "Y18" in (s.get("refs") or []))
+        c.post(f"/api/shots/{shot['id']}/images")
+        assets = c.get(f"/api/shots/{shot['id']}/assets").json()
+        assert "180 cm tall" in assets[0]["meta"]["prompt"]

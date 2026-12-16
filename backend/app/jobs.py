@@ -19,7 +19,7 @@ from .models import Asset, Character, Episode, Job, Line, Short, Shot, Speaker
 
 log = logging.getLogger(__name__)
 
-GPU_TYPES = {"shot_images", "shot_clip", "character_master"}
+GPU_TYPES = {"shot_images", "shot_clip", "character_master", "character_turnaround"}
 
 
 # ---------------------------------------------------------------------------
@@ -181,6 +181,14 @@ def _character_master(db, job, progress, tick):
     ch = db.get(Character, job.params["character_id"])
     progress(0.05, f"Making a master picture for {ch.name}")
     return {"asset_id": character_master(db, ch, job.params.get("seed"), on_tick=tick)}
+
+
+def _character_turnaround(db, job, progress, tick):
+    from .pipeline.generate import character_turnaround
+
+    ch = db.get(Character, job.params["character_id"])
+    progress(0.05, f"Making the front/side/back sheet for {ch.name}")
+    return {"asset_id": character_turnaround(db, ch, on_tick=tick)}
 
 
 def _voices(db, job, progress, tick):
@@ -441,6 +449,7 @@ HANDLERS = {
     "dub": _dub,
     "shot_clip": _shot_clip,
     "character_master": _character_master,
+    "character_turnaround": _character_turnaround,
     "voices": _voices,
     "render_episode": _render_episode,
     "render_short": _render_short,

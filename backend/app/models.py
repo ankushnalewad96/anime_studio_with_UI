@@ -48,6 +48,9 @@ class Character(Base):
     master_asset_id: Mapped[int | None] = mapped_column(ForeignKey("assets.id", ondelete="SET NULL"), nullable=True)
     # You approved this master picture's face: the one-click episode only starts with approved faces
     approved: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Every visible detail (face, nose, ears, height, build, outfits...), see pipeline/sheets.py
+    sheet: Mapped[dict] = mapped_column(JSON, default=dict)
+    turnaround_asset_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # front/side/back sheet picture
 
     project: Mapped[Project] = relationship(back_populates="characters")
     master_asset: Mapped["Asset | None"] = relationship(foreign_keys=[master_asset_id])

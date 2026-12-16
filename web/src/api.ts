@@ -3,6 +3,7 @@
 export type Character = {
   id: number; key: string; name: string; description: string; aliases: string[];
   master_asset_id: number | null; master_url: string | null; master_placeholder?: boolean; approved?: boolean;
+  sheet?: Record<string, string>; turnaround_url?: string | null;
 };
 export type VoiceChoice = { engine: string; speaker: string; gender: string };
 export type Speaker = {

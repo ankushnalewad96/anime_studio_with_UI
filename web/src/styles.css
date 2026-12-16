@@ -104,3 +104,6 @@ details summary { cursor: pointer; }
 .job.cancelled b { color: var(--muted, #999); text-decoration: line-through; }
 button.danger { background: #5a1d28; border-color: #8a2a3a; color: #ffd0d6; }
 .chip.ok { color: #8be0a4; }
+.sheet-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+.sheet-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 0.85em; }
+img.turnaround { width: 100%; border-radius: 8px; margin-top: 8px; }
