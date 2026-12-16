@@ -61,13 +61,18 @@ class Settings(BaseSettings):
     video_frames: int = 121  # 121 frames at 24 fps = 5 seconds
     video_fps: int = 24
     video_steps: int = 20
-    # Which clip model: "5b" (cheap), "14b" (best motion, 24 GB GPU), "14b_smart" (14B; full quality
-    # for fight/action shots, fast 4-step for calm shots), "14b_fast" (14B 4-step for everything).
+    # Which clip model: "5b" (cheap), "14b" (full quality for every shot, best motion, 24 GB+ GPU),
+    # "14b_smart" (14B; full quality for fights, a full-quality motion pass plus a quick finish for calm
+    # shots), "14b_fast" (14B 4-step for everything, calmest motion).
     # Can be changed on the Settings page.
     video_model: str = "5b"
-    # Wan 2.2 14B makes 16 fps clips. 832x480 is its fast size; 1280x720 needs a 48 GB GPU to be quick.
+    # Wan 2.2 14B makes 16 fps clips. 832x480 is its fast size; with clip_hd on, clips are made at
+    # 1280x720 (sharper, about 2 to 3 times slower; fine on a 32 GB GPU).
     video14_width: int = 832
     video14_height: int = 480
+    video14_hd_width: int = 1280
+    video14_hd_height: int = 720
+    clip_hd: bool = True
     video14_frames: int = 81  # 81 frames at 16 fps = 5 seconds
     video14_fps: int = 16
     video14_steps: int = 20

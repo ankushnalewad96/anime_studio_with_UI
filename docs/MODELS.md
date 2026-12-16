@@ -15,7 +15,7 @@ Checked in December 2026. Licenses can change, so check a model's page before yo
 | Indian-language voices (GPU) | **Indic Parler-TTS** (AI4Bharat) | Apache 2.0 | Hindi, Tamil, Telugu, Bengali and more; named voices |
 | Script translation (GPU) | **Qwen3 8B** | Apache 2.0 | Dub scripts and acting notes; editable in the app |
 | Picture sharpening | **Real-ESRGAN x4plus** | BSD-3 | Upscales every picture to 1920x1080 |
-| Fast 14B clips | **Wan 2.2 Lightning 4-step LoRAs** (lightx2v) | Apache 2.0 | About 6x faster, calmer motion; used for calm shots in "14B smart" |
+| Fast 14B clips | **Wan 2.2 Lightning 4-step LoRAs** (lightx2v) | Apache 2.0 | About 6x faster, calmer motion; "14B fast" uses it everywhere, "14B smart" only for the final detail steps of calm shots |
 | Text encoder for clips | UMT5-XXL (FP8) | Apache 2.0 | |
 | Voices | **Kokoro 82M** | Apache 2.0 | Runs on the CPU; 27 English voices |
 | Subtitle timing | **faster-whisper** with Whisper `base.en` | MIT | Runs on the CPU |

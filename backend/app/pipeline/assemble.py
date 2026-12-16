@@ -197,7 +197,7 @@ def render_segments(db, placed: list[Placed], all_shots: dict[int, Shot], work: 
         remaining = p.duration
         action = is_action(shot)
         speed = 1.0
-        if clip and shot.animate:
+        if clip:  # every shot with a clip plays it (also "Still" shots, which get gentle motion)
             clip_len = media_duration(clip)
             if action and clip_len > remaining:
                 # Fights feel faster and sharper when the whole move plays a bit quicker (up to 2x)

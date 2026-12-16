@@ -145,9 +145,36 @@ class ComfyClient:
             raise ComfyError(_explain_error(r))
         return r.json()["prompt_id"]
 
+    def interrupt(self, clear_queue: bool = False) -> None:
+        """Stop what ComfyUI is running now (and, optionally, everything waiting in its queue)."""
+        if clear_queue:
+            requests.post(f"{self.base}/queue", json={"clear": True}, headers=self.headers, timeout=30)
+        requests.post(f"{self.base}/interrupt", headers=self.headers, timeout=30)
+
+    def _queue_state(self, prompt_id: str) -> str:
+        """"running", "waiting N" (jobs ahead of it), "gone" (not queued any more) or "" (unknown)."""
+        try:
+            r = requests.get(f"{self.base}/queue", headers=self.headers, timeout=30)
+            q = r.json() if r.status_code == 200 else None
+        except (requests.RequestException, ValueError):
+            return ""
+        if not isinstance(q, dict):
+            return ""
+        running = [item[1] for item in q.get("queue_running", []) if len(item) > 1]
+        if prompt_id in running:
+            return "running"
+        pending = sorted((item for item in q.get("queue_pending", []) if len(item) > 1), key=lambda i: i[0])
+        ids = [item[1] for item in pending]
+        if prompt_id in ids:
+            return f"waiting {ids.index(prompt_id) + len(running)}"
+        return "gone"
+
     def wait(self, prompt_id: str, timeout_s: int | None = None, on_tick=None) -> dict:
         timeout_s = timeout_s or get_settings().comfyui_timeout_s
         start = time.time()
+        gone = 0
+        last_check = 0.0
+        state = ""
         while time.time() - start < timeout_s:
             r = requests.get(f"{self.base}/history/{prompt_id}", headers=self.headers, timeout=30)
             if r.status_code == 200 and prompt_id in (h := r.json()):
@@ -159,8 +186,21 @@ class ComfyClient:
                     raise ComfyError(f"ComfyUI failed: {detail}".strip())
                 if status.get("completed", True):
                     return entry.get("outputs", {})
+            elif time.time() - last_check >= 10:
+                # Not finished: is it still running or waiting on the server? If the server forgot it
+                # (restarted, crashed, out of memory) stop now instead of waiting an hour on a paid GPU.
+                last_check = time.time()
+                state = self._queue_state(prompt_id)
+                gone = gone + 1 if state == "gone" else 0
+                if gone >= 3:
+                    raise ComfyError(
+                        "The GPU server dropped this job (ComfyUI probably restarted or ran out of memory). "
+                        "Open the pod's ComfyUI log on RunPod to see why, then press Retry.")
             if on_tick:
-                on_tick(time.time() - start)
+                try:
+                    on_tick(time.time() - start, state)
+                except TypeError:
+                    on_tick(time.time() - start)
             time.sleep(2)
         raise ComfyError(f"ComfyUI did not finish within {timeout_s} s")
 

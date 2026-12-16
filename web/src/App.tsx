@@ -410,7 +410,7 @@ function EpisodePage({ id, go, notify, jobs }: { id: number; go: (s: string) => 
         <span>to</span>
         <input type="number" min={1} value={to} onChange={(e) => setTo(+e.target.value)} />
         {zoomClips ? <span className="muted">motion shots: zoom/pan effect</span> :
-          <label className="check"><input type="checkbox" checked={animate} onChange={(e) => setAnimate(e.target.checked)} /> AI clips for motion shots</label>}
+          <label className="check"><input type="checkbox" checked={animate} onChange={(e) => setAnimate(e.target.checked)} /> AI clips for every shot (not only motion shots)</label>}
         <label className="check"><input type="checkbox" checked={redoImages} onChange={(e) => setRedoImages(e.target.checked)} /> replace old pictures</label>
         <button className="primary" onClick={() => act(`/episodes/${ep.id}/produce`, { ...range, animate, redo_images: redoImages })}>▶ Make everything</button>
         <span className="muted">or step by step:</span>
@@ -734,6 +734,7 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
   const [videoModel, setVideoModel] = useState("5b");
   const [imageModel, setImageModel] = useState("klein4b");
   const [upscale, setUpscale] = useState(true);
+  const [clipHd, setClipHd] = useState(true);
   const [password, setPassword] = useState("");
   const [videoPassword, setVideoPassword] = useState("");
   const [voiceUrl, setVoiceUrl] = useState("");
@@ -745,20 +746,20 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
       const i = await api.get<SystemInfo>("/system");
       setInfo(i); setBackend(i.gen_backend); setUrls(i.comfyui_urls); setVideoUrls(i.comfyui_video_urls);
       setClipMode(i.clip_mode); setLowVram(i.low_vram); setVideoModel(i.video_model ?? "5b");
-      setImageModel(i.image_model ?? "klein4b"); setUpscale(i.upscale ?? true); setVoiceUrl(i.voice_url ?? "");
+      setImageModel(i.image_model ?? "klein4b"); setUpscale(i.upscale ?? true); setClipHd(i.clip_hd ?? true); setVoiceUrl(i.voice_url ?? "");
     } catch (e) { notify(e); } finally { setChecking(false); }
   }, [notify]);
   useEffect(() => { load(); }, [load]);
   const save = () => api.put("/system/settings", {
     gen_backend: backend, comfyui_urls: urls, comfyui_video_urls: videoUrls, clip_mode: clipMode, low_vram: lowVram,
-    video_model: videoModel, image_model: imageModel, upscale, voice_url: voiceUrl,
+    video_model: videoModel, image_model: imageModel, upscale, clip_hd: clipHd, voice_url: voiceUrl,
     ...(voicePassword ? { voice_password: voicePassword } : {}),
     // passwords are only sent when you type a new one
     ...(password ? { comfyui_password: password } : {}),
     ...(videoPassword ? { comfyui_video_password: videoPassword } : {}),
   }).then(() => { setPassword(""); setVideoPassword(""); setVoicePassword(""); return load(); }).catch(notify);
   const clearPassword = (key: string) => api.put("/system/settings", { [key]: "" }).then(load).catch(notify);
-  const presetRunpod = () => { setBackend("comfyui"); setClipMode("ai"); setVideoModel("14b_smart"); setImageModel("qwen"); };
+  const presetRunpod = () => { setBackend("comfyui"); setClipMode("ai"); setVideoModel("14b_smart"); setClipHd(true); setImageModel("qwen"); };
   const preset6gb = () => { setBackend("comfyui"); setLowVram(true); setClipMode("zoom"); setVideoUrls(""); };
   return (
     <div className="page">
@@ -800,11 +801,14 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
         {clipMode === "ai" && (<>
           <label>Clip model</label>
           <select value={videoModel} onChange={(e) => setVideoModel(e.target.value)}>
-            <option value="14b_smart">Wan 2.2 14B smart: full quality for fights, fast for calm shots (24 GB GPU, recommended)</option>
-            <option value="14b">Wan 2.2 14B full quality for every shot (best, slowest)</option>
-            <option value="14b_fast">Wan 2.2 14B fast 4-step for every shot (cheapest 14B, calmer motion)</option>
+            <option value="14b_smart">Wan 2.2 14B smart: strong motion everywhere, full quality for fights (recommended)</option>
+            <option value="14b">Wan 2.2 14B full quality for every shot (best, about 4 times slower than smart)</option>
+            <option value="14b_fast">Wan 2.2 14B fast 4-step for every shot (cheapest, much calmer motion)</option>
             <option value="5b">Wan 2.2 5B (12 GB+ GPU, weaker at fast action)</option>
           </select>
+          {videoModel.startsWith("14b") && (
+            <label className="check"><input type="checkbox" checked={clipHd} onChange={(e) => setClipHd(e.target.checked)} />
+              HD clips (1280 × 720): much sharper, about 2 to 3 times slower. Off = 832 × 480.</label>)}
           <label>GPU address for clips only (for example your RunPod pod). Empty = same as pictures.</label>
           <input value={videoUrls} onChange={(e) => setVideoUrls(e.target.value)} placeholder="https://abc123-8188.proxy.runpod.net" />
           <label>Password for the clip GPU (the COMFYUI_PASSWORD you set on RunPod)
@@ -864,9 +868,19 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
 // Jobs drawer
 // ---------------------------------------------------------------------------
 function JobsDrawer({ ctx, onClose, notify }: { ctx: JobsCtx; onClose: () => void; notify: (e: unknown) => void }) {
+  const active = ctx.jobs.filter((j) => j.status === "running" || j.status === "queued").length;
+  const stopAll = () => {
+    if (!window.confirm(`Stop all ${active} unfinished jobs? Whatever the GPU is making right now is thrown away.`)) return;
+    api.post("/jobs/cancel-all").then(ctx.refresh).catch(notify);
+  };
   return (
     <aside className="drawer">
-      <div className="row between"><h3>Jobs</h3><button className="ghost" onClick={onClose}>✕</button></div>
+      <div className="row between"><h3>Jobs</h3>
+        <div className="row">
+          {active > 0 && <button className="danger" onClick={stopAll}>⏹ Stop all ({active})</button>}
+          <button className="ghost" onClick={onClose}>✕</button>
+        </div>
+      </div>
       {ctx.jobs.length === 0 && <p className="muted">No jobs yet.</p>}
       {ctx.jobs.map((j) => (
         <div key={j.id} className={`job ${j.status}`}>
@@ -877,7 +891,10 @@ function JobsDrawer({ ctx, onClose, notify }: { ctx: JobsCtx; onClose: () => voi
           {j.message && <div className="muted">{j.message}</div>}
           {(j.status === "running" || j.status === "queued") && <progress value={j.progress} max={1} />}
           {j.error && <div className="err">{j.error}</div>}
-          {j.status === "failed" && <button onClick={() => api.post(`/jobs/${j.id}/retry`).then(ctx.refresh).catch(notify)}>Retry</button>}
+          {(j.status === "running" || j.status === "queued") &&
+            <button onClick={() => api.post(`/jobs/${j.id}/cancel`).then(ctx.refresh).catch(notify)}>⏹ Stop</button>}
+          {(j.status === "failed" || j.status === "cancelled") &&
+            <button onClick={() => api.post(`/jobs/${j.id}/retry`).then(ctx.refresh).catch(notify)}>Retry</button>}
         </div>
       ))}
     </aside>

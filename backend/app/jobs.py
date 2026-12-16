@@ -50,6 +50,43 @@ def create_job(db: Session, type_: str, params: dict, *, project_id=None, episod
     return job
 
 
+def cancel_jobs(db: Session, jobs: list[Job]) -> int:
+    """Stop jobs: queued ones never start, running ones are stopped and the GPU is told to drop its work."""
+    from .pipeline.generate import comfy_client, server_urls
+
+    active = [j for j in jobs if j.status in ("queued", "running")]
+    if not active:
+        return 0
+    gpu_running = any(j.status == "running" and j.queue == "gpu" for j in active)
+    for j in active:
+        was_running = j.status == "running"
+        j.status, j.message = "cancelled", "Stopped"
+        db.commit()
+        if get_settings().queue_mode == "inline":
+            continue
+        try:
+            from rq.command import send_stop_job_command
+            from rq.job import Job as RQJob
+
+            conn = _redis()
+            if was_running:
+                send_stop_job_command(conn, j.id)
+            else:
+                RQJob.fetch(j.id, connection=conn).cancel(enqueue_dependents=True)
+        except Exception as e:  # noqa: BLE001  (already finished, or gone from Redis)
+            log.info("Could not stop RQ job %s: %s", j.id, e)
+    if gpu_running:
+        # Tell the GPU server(s) to stop the picture/clip being made right now and forget queued ones
+        urls = set(server_urls(db, "image")) | set(server_urls(db, "video"))
+        for u in urls:
+            try:
+                c = comfy_client(db, u)
+                c.interrupt(clear_queue=True)
+            except Exception as e:  # noqa: BLE001
+                log.info("Could not interrupt %s: %s", u, e)
+    return len(active)
+
+
 # ---------------------------------------------------------------------------
 # running
 # ---------------------------------------------------------------------------
@@ -57,6 +94,9 @@ def run_job(job_id: str) -> None:
     db = SessionLocal()
     job = db.get(Job, job_id)
     if job is None:
+        db.close()
+        return
+    if job.status == "cancelled":  # stopped from the Jobs panel before it started
         db.close()
         return
     job.status, job.progress, job.error = "running", 0.0, ""
@@ -68,9 +108,16 @@ def run_job(job_id: str) -> None:
             job.message = msg
         db.commit()
 
-    def tick(elapsed: float) -> None:
+    def tick(elapsed: float, state: str = "") -> None:
         if int(elapsed) % 10 < 2:
-            job.message = f"Waiting for the GPU… {int(elapsed)} s"
+            t = f"{int(elapsed) // 60} min {int(elapsed) % 60:02d} s" if elapsed >= 60 else f"{int(elapsed)} s"
+            if state == "running":
+                msg = f"Working on the GPU… {t}"
+            elif state.startswith("waiting"):
+                msg = f"In line on the GPU ({state.split()[1]} ahead)… {t}"
+            else:
+                msg = f"Waiting for the GPU… {t}"
+            job.message = msg
             db.commit()
 
     try:
@@ -85,6 +132,9 @@ def run_job(job_id: str) -> None:
 
         db.rollback()
         job = db.get(Job, job_id)
+        db.refresh(job)
+        if job.status == "cancelled":
+            return
         job.status = "failed"
         job.error = str(e) if isinstance(e, UserFacingError) else f"{type(e).__name__}: {e}"
         job.message = "Failed"
@@ -102,8 +152,19 @@ def _shot_images(db, job, progress, tick):
     ids = shot_images(db, shot, job.params.get("count", 2), job.params.get("seed"), on_tick=tick)
     if job.params.get("replace"):
         shot.selected_images = ids[:2]
-        db.commit()
+    _drop_stale_clip(db, shot)
+    db.commit()
     return {"asset_ids": ids}
+
+
+def _drop_stale_clip(db, shot) -> None:
+    """A clip made from an older picture no longer matches the shot: drop it so a new one is made."""
+    if not shot.video_asset_id or not shot.selected_images:
+        return
+    clip = db.get(Asset, shot.video_asset_id)
+    meta = (clip.meta or {}) if clip else {}
+    if clip and not meta.get("uploaded") and meta.get("from_image") not in (None, shot.selected_images[0]):
+        shot.video_asset_id = None
 
 
 def _shot_clip(db, job, progress, tick):
@@ -323,8 +384,10 @@ def _produce(db, job, progress, tick):
     from .pipeline.generate import clip_mode
 
     if job.params.get("animate", True) and clip_mode(db) == "ai":
+        every = bool(job.params.get("animate_all", True))
         for s in shots:
-            if s.animate and not s.video_asset_id:
+            new_pics = (s.reuse_of or s.number) in img_jobs
+            if (s.animate or every) and (not s.video_asset_id or new_pics):
                 dep = img_jobs.get(s.reuse_of or s.number)
                 j = create_job(db, "shot_clip", {"shot_id": s.id}, project_id=ep.project_id, episode_id=ep.id,
                                shot_id=s.id, depends_on=[dep] if dep else None)

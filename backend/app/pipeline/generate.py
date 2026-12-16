@@ -15,14 +15,32 @@ from ..models import Asset, Character, Project, Shot
 from ..runtime import runtime_value
 from .backends import mock
 from .backends.comfyui import ComfyClient
-from .backends.workflows import (ACTION_NEGATIVE, WAN_NEGATIVE, fill_custom, flux2_klein_graph, load_custom,
+from .backends.workflows import (ACTION_NEGATIVE, STATIC_NEGATIVE, WAN_NEGATIVE, fill_custom, flux2_klein_graph, load_custom,
                                  UPSCALE_MODEL, qwen_edit_graph,
                                  wan22_14b_graph, wan22_5b_graph)
 
 DEFAULT_VIDEO_STYLE = (
-    "3D CGI animation, Chinese 3D donghua style, smooth natural motion, consistent character, "
-    "cinematic lighting, stable camera"
+    "3D CGI animation, Chinese 3D donghua style, fluid expressive character animation, lively clearly visible "
+    "motion, consistent character, cinematic lighting, smooth cinematic camera movement, sharp detailed frames"
 )
+# Added to every calm (non-fight) clip so the characters never freeze for 5 seconds
+VIDEO_LIFE = (
+    "Continuous clearly visible motion for the whole shot: the character breathes, blinks, shifts weight and "
+    "moves head, shoulders and hands naturally with changing facial expression, hair and clothes move, "
+    "light and particles drift, and the camera keeps moving smoothly"
+)
+AUTO_MOTION = ("The people in the picture come alive: natural acting that fits the moment, small gestures and "
+               "expression changes, the camera slowly pushes in")
+# Words that tell Wan to freeze; swapped for small living movements
+_STATIC_FIXES = [
+    (r"\b(he|she|they) (?:does|do) not move\b", r"\1 stays in place, chest rising and falling, eyes and fingers twitching"),
+    (r"\b(he|she|they) (?:does|do) not stand up\b", r"\1 stays seated, shifting slightly"),
+    (r"\b(stands?|sits?) completely still\b", r"\1 almost still, chest heaving, hair and clothes moving"),
+    (r"\bslow push-in\b", "steady push-in"),
+    (r"\bslowly\b", "smoothly"),
+    (r",?\s*stable camera\b", ""),
+    (r",?\s*static camera\b", ""),
+]
 
 
 from ..errors import UserFacingError  # noqa: E402  (re-exported for older imports)
@@ -51,11 +69,16 @@ def compose_image_prompt(project: Project, shot_prompt: str) -> str:
     return p
 
 
+def _liven(text: str) -> str:
+    for pat, rep in _STATIC_FIXES:
+        text = re.sub(pat, rep, text, flags=re.IGNORECASE)
+    return text.strip().strip(",").strip()
+
+
 def compose_video_prompt(project: Project, motion: str, action: bool = False) -> str:
-    style = (project.video_style or "").strip() or DEFAULT_VIDEO_STYLE
-    motion = motion.strip().rstrip(".")
-    if action:
-        motion = f"{motion}. {VIDEO_ACTION}"
+    style = _liven((project.video_style or "").strip() or DEFAULT_VIDEO_STYLE)
+    motion = _liven(motion).rstrip(".")
+    motion = f"{motion}. {VIDEO_ACTION if action else VIDEO_LIFE}"
     return f"{motion}. {style}"
 
 
@@ -162,8 +185,12 @@ def has_placeholder_images(db: Session, shot: Shot) -> bool:
 
 
 def generate_image(db: Session, project: Project, prompt: str, ref_paths: list[Path], folder: str,
-                   seed: int | None, label: str, on_tick=None, ref_labels: list[str] | None = None) -> str:
-    """Make one picture and return its relative path."""
+                   seed: int | None, label: str, on_tick=None, ref_labels: list[str] | None = None,
+                   scene_ref: Path | None = None) -> str:
+    """Make one picture and return its relative path.
+
+    scene_ref: an earlier picture of the same shot. The new picture copies its place, light, people
+    and outfits, so the two pictures of a shot look like the same moment from another camera."""
     s = get_settings()
     seed = seed if seed is not None else random.randint(1, 2**31)
     backend = runtime_value(db, "gen_backend")
@@ -178,6 +205,11 @@ def generate_image(db: Session, project: Project, prompt: str, ref_paths: list[P
             "Qwen pictures need a 24 GB GPU. Put your RunPod address under 'GPU address for clips' on the "
             "Settings page (pictures then use it too), or choose the FLUX.2 klein picture model for your PC.")
     client = comfy_client(db, _server(db, "image"))
+    if scene_ref is not None:
+        ref_paths = [scene_ref, *ref_paths][:3]
+        ref_labels = ["this same scene", *(ref_labels or [])][:3]
+        prompt = ("Same scene, same moment, same place, lighting, people, faces, hair, glasses, outfits and art "
+                  f"style as picture 1, seen from a different camera angle. {prompt}")
     names = [client.upload_image(p) for p in ref_paths]
     wf = s.image_workflow
     up = upscale_size(db)
@@ -193,7 +225,8 @@ def generate_image(db: Session, project: Project, prompt: str, ref_paths: list[P
     elif image_model(db).startswith("qwen"):
         if names and ref_labels:
             who = ", ".join(f"picture {i + 1} is {n}" for i, n in enumerate(ref_labels[:3]))
-            prompt = (f"New scene. {who[0].upper()}{who[1:]}: keep each person's exact face, hair, glasses, marks and "
+            start = "" if scene_ref is not None else "New scene. "
+            prompt = (f"{start}{who[0].upper()}{who[1:]}: keep each person's exact face, hair, glasses, marks and "
                       f"outfit from their picture. {prompt}")
         graph, out_node = qwen_edit_graph(prompt, names, width, height, s.qwen_steps, seed,
                                           fast=image_model(db) == "qwen_fast", upscale_to=up)
@@ -224,12 +257,15 @@ def generate_clip(db: Session, project: Project, prompt: str, image: Path, folde
                 "{{IMAGE_1}}": name, "{{NEGATIVE}}": ""}
         graph, out_node = fill_custom(load_custom(wf.split(":", 1)[1]), vals)
     elif model.startswith("14b"):
-        # 14b_smart: full quality for fights (the 4-step LoRA calms motion down), fast for calm shots
-        fast = model == "14b_fast" or (model == "14b_smart" and not action)
+        # The 4-step Lightning LoRA calms motion down a lot, so it is never used on the high-noise
+        # (motion) pass except in "fast". smart = full quality for fights, and for calm shots a
+        # full-cfg motion pass followed by a quick Lightning finish (about 4x faster than full).
+        mode = {"14b_fast": "fast", "14b_smart": "full" if action else "hybrid"}.get(model, "full")
         end_name = client.upload_image(end_image) if end_image else None
-        negative = f"{WAN_NEGATIVE}，{ACTION_NEGATIVE}" if action else WAN_NEGATIVE
-        graph, out_node = wan22_14b_graph(prompt, name, s.video14_width, s.video14_height, s.video14_frames,
-                                          s.video14_fps, s.video14_steps, seed, negative=negative, fast=fast,
+        negative = f"{WAN_NEGATIVE}，{ACTION_NEGATIVE if action else STATIC_NEGATIVE}"
+        w, h = (s.video14_hd_width, s.video14_hd_height) if clip_hd(db) else (s.video14_width, s.video14_height)
+        graph, out_node = wan22_14b_graph(prompt, name, w, h, s.video14_frames,
+                                          s.video14_fps, s.video14_steps, seed, negative=negative, mode=mode,
                                           end_image=end_name)
     else:
         graph, out_node = wan22_5b_graph(prompt, name, s.video_width, s.video_height, s.video_frames,
@@ -248,6 +284,11 @@ def generate_clip(db: Session, project: Project, prompt: str, image: Path, folde
 
 def _truthy(v) -> bool:
     return v is True or str(v).strip().lower() in ("1", "true", "yes", "on")
+
+
+def clip_hd(db: Session) -> bool:
+    """Make 14B clips at 1280x720 instead of 832x480."""
+    return _truthy(runtime_value(db, "clip_hd"))
 
 
 def is_low_vram(db: Session) -> bool:
@@ -343,15 +384,20 @@ def shot_images(db: Session, shot: Shot, count: int = 2, seed: int | None = None
                   if (shot.end_prompt or "").strip() else "")
     ids = []
     base_seed = seed if seed is not None else random.randint(1, 2**30)
+    first: Path | None = None
     for i in range(count):
         # With an end pose, A is how the move starts and B is how it ends (same seed keeps them alike).
+        # Every later picture is built from picture A, so a shot never cuts to different-looking people.
         if end_prompt:
             p, sd, label = (prompt if i % 2 == 0 else end_prompt), base_seed + (i // 2) * 1000, \
                 ("start" if i % 2 == 0 else "end")
         else:
             p, sd, label = prompt, base_seed + i * 1000, "ABCDEFGH"[i % 8]
         rel = generate_image(db, project, p, refs, f"projects/{project.id}/ep{ep.number}/shots",
-                             sd, f"Shot {shot.number} · {label}", on_tick, ref_labels=ref_labels)
+                             sd, f"Shot {shot.number} · {label}", on_tick, ref_labels=ref_labels,
+                             scene_ref=first if i > 0 else None)
+        if i == 0:
+            first = storage.abs_path(rel)
         a = Asset(project_id=project.id, kind="image", path=rel, shot_id=shot.id,
                   meta={"seed": sd, "prompt": p, "refs": [c.key for c in chars],
                         "backend": runtime_value(db, "gen_backend"),
@@ -381,14 +427,13 @@ def shot_clip(db: Session, shot: Shot, seed: int | None = None, on_tick=None) ->
     if not src_shot.selected_images:
         raise UserFacingError(f"Shot {shot.number} has no picture yet. Make the pictures first.")
     img = db.get(Asset, src_shot.selected_images[0])
-    if not shot.motion_prompt.strip():
-        raise UserFacingError(f"Shot {shot.number} has no motion prompt.")
+    motion = shot.motion_prompt.strip() or AUTO_MOTION  # "Still" shots get gentle living motion
     action = is_action(shot)
     end_img = None
     if (src_shot.end_prompt or "").strip() and len(src_shot.selected_images) > 1:
         if video_model(db).startswith("14b"):
             end_img = db.get(Asset, src_shot.selected_images[1])
-    prompt = compose_video_prompt(project, shot.motion_prompt, action)
+    prompt = compose_video_prompt(project, motion, action)
     rel = generate_clip(db, project, prompt, storage.abs_path(img.path),
                         f"projects/{project.id}/ep{ep.number}/clips", seed, on_tick, action=action,
                         end_image=storage.abs_path(end_img.path) if end_img else None)

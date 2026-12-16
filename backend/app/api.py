@@ -11,7 +11,7 @@ from . import serialize as ser
 from . import storage
 from .config import get_settings
 from .db import get_db
-from .jobs import create_job, run_job
+from .jobs import cancel_jobs, create_job, run_job
 from .models import Asset, Character, Episode, Job, Line, Project, Short, Shot, Speaker
 from .runtime import EDITABLE, SECRET, runtime_value, set_runtime_value
 from .services import import_pack
@@ -53,7 +53,7 @@ def system(db: Session = Depends(get_db)):
 
     from .pipeline.backends.workflows import UPSCALE_FILE
     from .pipeline.generate import (clip_mode, comfy_client, image_model, image_size, is_low_vram, server_urls,
-                                    upscale_size, video_model)
+                                    upscale_size, video_model, clip_hd)
 
     s = get_settings()
     w, h = image_size(db)
@@ -71,6 +71,7 @@ def system(db: Session = Depends(get_db)):
         "video_workflow": "wan22_i2v_14b" if video_model(db).startswith("14b") and not s.video_workflow.startswith("custom:")
         else s.video_workflow,
         "video_model": video_model(db),
+        "clip_hd": clip_hd(db),
         "tts_backend": s.tts_backend,
         "queue_mode": s.queue_mode,
         "has_password": bool(runtime_value(db, "comfyui_password")),
@@ -142,6 +143,7 @@ class SettingsIn(BaseModel):
     video_model: str | None = None
     image_model: str | None = None
     upscale: bool | None = None
+    clip_hd: bool | None = None
     voice_url: str | None = None
     voice_password: str | None = None
 
@@ -684,11 +686,29 @@ def get_job(jid: str, db: Session = Depends(get_db)):
     return ser.job(_get(db, Job, jid))
 
 
+@router.post("/jobs/{jid}/cancel")
+def cancel_job(jid: str, db: Session = Depends(get_db)):
+    j = _get(db, Job, jid)
+    if j.status not in ("queued", "running"):
+        raise HTTPException(400, "This job has already finished")
+    cancel_jobs(db, [j])
+    db.refresh(j)
+    return ser.job(j)
+
+
+@router.post("/jobs/cancel-all")
+def cancel_all_jobs(episode_id: int | None = None, db: Session = Depends(get_db)):
+    q = db.query(Job).filter(Job.status.in_(("queued", "running")))
+    if episode_id:
+        q = q.filter(Job.episode_id == episode_id)
+    return {"cancelled": cancel_jobs(db, q.all())}
+
+
 @router.post("/jobs/{jid}/retry")
 def retry_job(jid: str, db: Session = Depends(get_db)):
     j = _get(db, Job, jid)
-    if j.status not in ("failed", "done"):
-        raise HTTPException(400, "Only finished or failed jobs can be retried")
+    if j.status not in ("failed", "done", "cancelled"):
+        raise HTTPException(400, "Only finished, failed or stopped jobs can be retried")
     new = create_job(db, j.type, j.params, project_id=j.project_id, episode_id=j.episode_id, shot_id=j.shot_id)
     return ser.job(new)
 

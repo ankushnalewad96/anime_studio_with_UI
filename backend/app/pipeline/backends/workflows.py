@@ -108,6 +108,11 @@ ACTION_NEGATIVE = (
 )
 
 # Wan's standard negative prompt (the model was trained with Chinese negatives).
+STATIC_NEGATIVE = (
+    "frozen character, still image, slideshow, only the camera moves, mannequin, stiff pose, no facial expression, "
+    "blurry, low resolution, face changing, outfit changing"
+)
+
 WAN_NEGATIVE = (
     "色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，整体发灰，最差质量，低质量，"
     "JPEG压缩残留，丑陋的，残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，"
@@ -252,16 +257,25 @@ def wan22_5b_graph(prompt: str, start_image: str, width: int, height: int, frame
 
 
 def wan22_14b_graph(prompt: str, start_image: str, width: int, height: int, frames: int, fps: int,
-                    steps: int = 20, seed: int = 0, negative: str = WAN_NEGATIVE, fast: bool = False,
-                    end_image: str | None = None, prefix: str = "anime_studio/clip") -> tuple[dict, str]:
+                    steps: int = 20, seed: int = 0, negative: str = WAN_NEGATIVE, mode: str = "full",
+                    end_image: str | None = None, prefix: str = "anime_studio/clip",
+                    fast: bool | None = None) -> tuple[dict, str]:
     """Wan 2.2 I2V A14B, as in the official ComfyUI templates (image-to-video and first-last-frame).
 
-    fast=True adds the 4-step Lightning LoRAs (cfg 1). end_image makes the clip move from the
-    start picture to the end picture (good for a punch landing, a sword swing finishing...)."""
+    mode "full": 20 steps, cfg 3.5 on both experts (best motion and detail).
+    mode "hybrid": the high-noise expert (which decides the motion) runs without the Lightning LoRA at
+        full cfg for the first half of an 8-step schedule, then the low-noise expert finishes in 2
+        Lightning steps. About 4 times faster than "full", and the motion is kept.
+    mode "fast": 4-step Lightning LoRAs on both (cheapest, calmest motion).
+    end_image makes the clip move from the start picture to the end picture."""
+    if fast is not None:  # older callers
+        mode = "fast" if fast else "full"
     width, height = _snap(width, 16), _snap(height, 16)
     frames = ((max(frames, 5) - 1) // 4) * 4 + 1
-    if fast:
+    if mode == "fast":
         steps, cfg = 4, 1.0
+    elif mode == "hybrid":
+        steps, cfg = 8, 3.5
     else:
         cfg = 3.5
     split = max(1, steps // 2)
@@ -278,13 +292,15 @@ def wan22_14b_graph(prompt: str, start_image: str, width: int, height: int, fram
         "img": {"class_type": "LoadImage", "inputs": {"image": start_image}},
     }
     hi, lo = ["unet_hi", 0], ["unet_lo", 0]
-    if fast:
+    if mode == "fast":
         g["lora_hi"] = {"class_type": "LoraLoaderModelOnly", "inputs": {
             "model": hi, "lora_name": "wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors", "strength_model": 1.0}}
+        hi = ["lora_hi", 0]
+    if mode in ("fast", "hybrid"):
         g["lora_lo"] = {"class_type": "LoraLoaderModelOnly", "inputs": {
             "model": lo, "lora_name": "wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors", "strength_model": 1.0}}
-        hi, lo = ["lora_hi", 0], ["lora_lo", 0]
-    shift = 8.0 if end_image else 5.0
+        lo = ["lora_lo", 0]
+    shift = 8.0  # as in the official Wan 2.2 14B image-to-video template
     g["shift_hi"] = {"class_type": "ModelSamplingSD3", "inputs": {"model": hi, "shift": shift}}
     g["shift_lo"] = {"class_type": "ModelSamplingSD3", "inputs": {"model": lo, "shift": shift}}
     cond = {"positive": ["pos", 0], "negative": ["neg", 0], "vae": ["vae", 0],
@@ -299,9 +315,11 @@ def wan22_14b_graph(prompt: str, start_image: str, width: int, height: int, fram
     g["k_hi"] = {"class_type": "KSamplerAdvanced", "inputs": {
         **common, "model": ["shift_hi", 0], "latent_image": ["cond", 2], "add_noise": "enable", "noise_seed": seed,
         "start_at_step": 0, "end_at_step": split, "return_with_leftover_noise": "enable"}}
+    lo_steps = {"steps": 4, "cfg": 1.0, "start_at_step": 2} if mode == "hybrid" else {"start_at_step": split}
+    # hybrid: step 2 of 4 has the same noise level as step 4 of 8 (simple scheduler), so the hand-over matches
     g["k_lo"] = {"class_type": "KSamplerAdvanced", "inputs": {
         **common, "model": ["shift_lo", 0], "latent_image": ["k_hi", 0], "add_noise": "disable", "noise_seed": 0,
-        "start_at_step": split, "end_at_step": 10000, "return_with_leftover_noise": "disable"}}
+        "end_at_step": 10000, "return_with_leftover_noise": "disable", **lo_steps}}
     g["decode"] = {"class_type": "VAEDecode", "inputs": {"samples": ["k_lo", 0], "vae": ["vae", 0]}}
     g["video"] = {"class_type": "CreateVideo", "inputs": {"images": ["decode", 0], "fps": float(fps)}}
     g["save"] = {"class_type": "SaveVideo", "inputs": {

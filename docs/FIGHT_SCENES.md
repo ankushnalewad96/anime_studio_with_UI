@@ -27,8 +27,9 @@ A 30-shot fight with 2 tries each is about 9 GPU hours, roughly $3 to $6. Calm s
 
 1. Follow **Option C** in [SETUP.md](SETUP.md), and in step B download the 14B models
    (`--only video14`). Give the pod a **60 GB** volume.
-2. In **Settings → Motion shots**, pick **Wan 2.2 14B smart**. It uses full quality for fight shots
-   and the fast 4-step mode for calm shots.
+2. In **Settings → Motion shots**, pick **Wan 2.2 14B smart** and tick **HD clips**. Fight shots get
+   full quality; calm shots get a full-strength motion pass with a quick finish (about 4 times faster).
+   "Full quality" does every shot the slow way. "Fast" makes much calmer motion.
 
 ## How a shot becomes a "fight shot"
 

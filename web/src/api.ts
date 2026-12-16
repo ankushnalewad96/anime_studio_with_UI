@@ -41,7 +41,7 @@ export type Episode = {
   shots: Shot[]; lines: Line[]; shorts: Short[]; renders: Asset[];
 };
 export type Job = {
-  id: string; type: string; queue: string; status: "queued" | "running" | "done" | "failed";
+  id: string; type: string; queue: string; status: "queued" | "running" | "done" | "failed" | "cancelled";
   progress: number; message: string; error: string; params: any; result: any;
   episode_id: number | null; shot_id: number | null; created_at: string;
 };
@@ -49,7 +49,7 @@ export type AppConfig = { gen_backend: string; clip_mode: "ai" | "zoom"; low_vra
 export type SystemInfo = {
   gen_backend: string; comfyui_urls: string; comfyui_video_urls: string; clip_mode: "ai" | "zoom";
   low_vram: boolean; image_size: string; image_workflow: string; video_workflow: string;
-  tts_backend: string; queue_mode: string; video_model?: string; image_model?: string; upscale?: boolean; has_password?: boolean;
+  tts_backend: string; queue_mode: string; video_model?: string; image_model?: string; upscale?: boolean; clip_hd?: boolean; has_password?: boolean;
   voice_url?: string; has_voice_password?: boolean;
   voice_server?: { online: boolean; gpu?: string; engines?: string[]; error?: string }; has_video_password?: boolean;
   servers: { url: string; online: boolean; gpu?: string; vram_gb?: number; error?: string; used_for: string[];

@@ -180,10 +180,12 @@ rented GPU. You pay per hour only while the pod is running. Check the price on t
 1. On your pod, click **Connect**, then **HTTP Service [Port 8188]**. A tab opens; copy its address from the top bar.
    It looks like `https://abc123xyz-8188.proxy.runpod.net` (copy only up to `.net`).
 2. In Anime Studio, open **Settings**. Under **Motion shots** click **Use AI clips on a rented GPU**.
-   This picks the clip model **Wan 2.2 14B smart** (full quality for fight shots, fast for calm shots)
+   This picks the clip model **Wan 2.2 14B smart** with **HD clips** (1280 × 720): strong motion on every shot, full quality for fights
    and the picture model **Qwen-Image-Edit 2511** (much better pictures and faces, made on the pod too).
    Your PC still makes the voices and edits the video.
    For fights, read [FIGHT_SCENES.md](FIGHT_SCENES.md).
+   To stop a job (or everything), open **Jobs** at the top right and press **Stop** or **Stop all**.
+   This also tells the pod to drop what it is making, so you stop paying for work you don't want.
 3. Paste the address into **GPU address for clips only**, type your `COMFYUI_PASSWORD` into
    **Password for the clip GPU**, and click **Save and check**.
 4. Status should show the pod as **online · NVIDIA GeForce RTX 4090** and **✓ All model files found**.
