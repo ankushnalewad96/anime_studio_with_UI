@@ -184,7 +184,7 @@ def flux2_klein_graph(prompt: str, ref_images: list[str], width: int, height: in
 
 def qwen_edit_graph(prompt: str, ref_images: list[str], width: int, height: int, steps: int = 20,
                     seed: int = 0, fast: bool = False, prefix: str = "anime_studio/img",
-                    upscale_to: tuple[int, int] | None = None) -> tuple[dict, str]:
+                    upscale_to: tuple[int, int] | None = None, negative: str = "") -> tuple[dict, str]:
     """Qwen-Image-Edit 2511 (Apache 2.0, 20B) making a new picture from up to 3 reference pictures
     (the characters' masters), as in the official ComfyUI template but starting from an empty
     16:9 latent. Needs a 24 GB GPU. fast=True uses the 4-step Lightning LoRA (Apache 2.0)."""
@@ -213,7 +213,7 @@ def qwen_edit_graph(prompt: str, ref_images: list[str], width: int, height: int,
     g["enc_pos"] = {"class_type": "TextEncodeQwenImageEditPlus", "inputs": {
         "clip": ["clip", 0], "vae": ["vae", 0], "prompt": prompt, **imgs}}
     g["enc_neg"] = {"class_type": "TextEncodeQwenImageEditPlus", "inputs": {
-        "clip": ["clip", 0], "vae": ["vae", 0], "prompt": "", **imgs}}
+        "clip": ["clip", 0], "vae": ["vae", 0], "prompt": negative, **imgs}}
     g["pos"] = {"class_type": "FluxKontextMultiReferenceLatentMethod", "inputs": {
         "conditioning": ["enc_pos", 0], "reference_latents_method": "index_timestep_zero"}}
     g["neg"] = {"class_type": "FluxKontextMultiReferenceLatentMethod", "inputs": {

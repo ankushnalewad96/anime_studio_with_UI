@@ -65,7 +65,7 @@ def init_db() -> None:
 # change old ones, so add them here (works on SQLite and Postgres).
 _NEW_COLUMNS = {
     "shots": {"action": "BOOLEAN", "end_prompt": "TEXT DEFAULT ''"},
-    "projects": {"languages": "JSON"},
+    "projects": {"languages": "JSON", "look": "VARCHAR(30) DEFAULT ''"},
     "speakers": {"gender": "VARCHAR(10) DEFAULT ''", "voices": "JSON"},
     "lines": {"emotion": "TEXT DEFAULT ''"},
 }

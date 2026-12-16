@@ -106,3 +106,29 @@ def test_every_shot_gets_a_clip_and_new_pictures_get_new_clips():
             assert s2["video_url"] and s2["video_url"] != s1["video_url"]
         finally:
             c.put("/api/system/settings", json={"clip_mode": "ai"})
+
+
+def test_donghua_look_replaces_cartoon_style():
+    from app.pipeline.backends.workflows import qwen_edit_graph
+    from app.pipeline.generate import compose_image_prompt
+
+    shot = ("Yuto at 30 asleep on a night train, wide shot, full 3D CGI animation render, Chinese 3D donghua "
+            "style, Unreal Engine look, smooth stylized 3D skin, volumetric cinematic lighting, not real photo")
+    p = compose_image_prompt(Project(name="x", style_suffix="", look="donghua"), shot)
+    assert p.startswith("Yuto at 30 asleep on a night train, wide shot,")
+    assert "stylized" not in p and "realistic human proportions" in p
+    assert compose_image_prompt(Project(name="x", style_suffix="", look=""), shot) == shot
+    g, _ = qwen_edit_graph("p", ["a.png"], 1664, 928, negative="pixar style")
+    assert g["enc_neg"]["inputs"]["prompt"] == "pixar style"
+
+
+def test_look_setting_api():
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    with TestClient(app) as c:
+        p = c.post("/api/projects", json={"name": "Look"}).json()
+        assert c.patch(f"/api/projects/{p['id']}", json={"look": "donghua"}).json()["look"] == "donghua"
+        assert c.patch(f"/api/projects/{p['id']}", json={"look": "nope"}).status_code == 400
+        assert any(x["key"] == "donghua" for x in c.get("/api/looks").json())

@@ -18,7 +18,7 @@ export type DubRow = {
   edited: boolean; audio_url: string | null;
 };
 export type Project = {
-  id: number; name: string; style_suffix: string; video_style: string; languages?: string[];
+  id: number; name: string; style_suffix: string; video_style: string; look?: string; languages?: string[];
   characters: Character[]; speakers: Speaker[];
   episodes: { id: number; number: number; title: string; shots: number }[];
 };

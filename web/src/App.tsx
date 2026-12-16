@@ -335,13 +335,23 @@ function ImportPack({ projectId, onDone, notify }: { projectId: number; onDone: 
 function StyleEditor({ p, reload, notify }: { p: Project; reload: () => void; notify: (e: unknown) => void }) {
   const [style, setStyle] = useState(p.style_suffix);
   const [video, setVideo] = useState(p.video_style);
+  const [look, setLook] = useState(p.look ?? "");
+  const [looks, setLooks] = useState<{ key: string; name: string }[]>([]);
+  useEffect(() => { api.get<{ key: string; name: string }[]>("/looks").then(setLooks).catch(() => {}); }, []);
   return (
     <div className="stack">
+      <label>Look</label>
+      <select value={look} onChange={(e) => setLook(e.target.value)}>
+        <option value="">Style words from the production pack, as written</option>
+        {looks.map((l) => <option key={l.key} value={l.key}>{l.name}</option>)}
+      </select>
+      {look && <div className="muted">The look replaces the pack's style words and the two boxes below. After changing it,
+        make new master pictures for your characters, then remake the shots with "replace old pictures" ticked.</div>}
       <label>Picture style (added to the end of every picture prompt)</label>
       <textarea rows={3} value={style} onChange={(e) => setStyle(e.target.value)} />
       <label>Motion style (added to every clip prompt)</label>
       <textarea rows={2} value={video} onChange={(e) => setVideo(e.target.value)} />
-      <button onClick={() => api.patch(`/projects/${p.id}`, { style_suffix: style, video_style: video }).then(reload).catch(notify)}>Save style</button>
+      <button onClick={() => api.patch(`/projects/${p.id}`, { style_suffix: style, video_style: video, look }).then(reload).catch(notify)}>Save style</button>
     </div>
   );
 }

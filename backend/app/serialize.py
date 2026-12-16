@@ -51,7 +51,7 @@ def speaker(s: Speaker) -> dict:
 
 
 def project(db: Session, p: Project, full: bool = True) -> dict:
-    d = {"id": p.id, "name": p.name, "style_suffix": p.style_suffix, "video_style": p.video_style,
+    d = {"id": p.id, "name": p.name, "style_suffix": p.style_suffix, "video_style": p.video_style, "look": p.look or "",
          "languages": p.languages or []}
     if full:
         d["characters"] = [character(db, c) for c in p.characters]

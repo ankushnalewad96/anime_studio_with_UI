@@ -12,6 +12,7 @@ from . import storage
 from .config import get_settings
 from .db import get_db
 from .jobs import cancel_jobs, create_job, run_job
+from .pipeline.looks import LOOKS
 from .models import Asset, Character, Episode, Job, Line, Project, Short, Shot, Speaker
 from .runtime import EDITABLE, SECRET, runtime_value, set_runtime_value
 from .services import import_pack
@@ -181,6 +182,7 @@ class ProjectIn(BaseModel):
     name: str | None = None
     style_suffix: str | None = None
     video_style: str | None = None
+    look: str | None = None
     languages: list[str] | None = None  # dub languages, e.g. ["zh", "hi"]
 
 
@@ -197,6 +199,11 @@ def create_project(body: ProjectIn, db: Session = Depends(get_db)):
     return ser.project(db, p)
 
 
+@router.get("/looks")
+def looks():
+    return [{"key": k, "name": v["name"]} for k, v in LOOKS.items()]
+
+
 @router.get("/projects/{pid}")
 def get_project(pid: int, db: Session = Depends(get_db)):
     return ser.project(db, _get(db, Project, pid))
@@ -208,6 +215,8 @@ def update_project(pid: int, body: ProjectIn, db: Session = Depends(get_db)):
     for k, v in body.model_dump(exclude_none=True).items():
         if k == "languages":
             v = [_lang(x) for x in v if x != "en"]
+        if k == "look" and v and v not in LOOKS:
+            raise HTTPException(400, f"look must be one of: {', '.join(LOOKS)} (or empty)")
         setattr(p, k, v)
     db.commit()
     return ser.project(db, p)

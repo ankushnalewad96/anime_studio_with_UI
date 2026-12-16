@@ -26,6 +26,8 @@ class Project(Base):
     name: Mapped[str] = mapped_column(String(200))
     style_suffix: Mapped[str] = mapped_column(Text, default="")
     video_style: Mapped[str] = mapped_column(Text, default="")
+    # Art look (see pipeline/looks.py); "" = use the style words from the production pack as written
+    look: Mapped[str] = mapped_column(String(30), default="")
     # Dub languages besides English, e.g. ["zh", "hi", "ta", "te", "bn"]
     languages: Mapped[list] = mapped_column(JSON, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)

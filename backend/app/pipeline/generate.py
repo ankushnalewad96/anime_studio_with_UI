@@ -14,6 +14,7 @@ from ..config import get_settings
 from ..models import Asset, Character, Project, Shot
 from ..runtime import runtime_value
 from .backends import mock
+from .looks import get_look, strip_pack_style
 from .backends.comfyui import ComfyClient
 from .backends.workflows import (ACTION_NEGATIVE, STATIC_NEGATIVE, WAN_NEGATIVE, fill_custom, flux2_klein_graph, load_custom,
                                  UPSCALE_MODEL, qwen_edit_graph,
@@ -63,6 +64,9 @@ def resolve_refs(db: Session, project: Project, refs: list[str]) -> list[Charact
 
 def compose_image_prompt(project: Project, shot_prompt: str) -> str:
     p = shot_prompt.strip()
+    look = get_look(project)
+    if look:  # the series look replaces the pack's own style words
+        return f"{strip_pack_style(p)}, {look['image']}"
     style = (project.style_suffix or "").strip()
     if style and style[:40].lower() not in p.lower():
         p = f"{p.rstrip(', .')}, {style}"
@@ -76,7 +80,8 @@ def _liven(text: str) -> str:
 
 
 def compose_video_prompt(project: Project, motion: str, action: bool = False) -> str:
-    style = _liven((project.video_style or "").strip() or DEFAULT_VIDEO_STYLE)
+    look = get_look(project)
+    style = _liven(look["video"] if look else ((project.video_style or "").strip() or DEFAULT_VIDEO_STYLE))
     motion = _liven(motion).rstrip(".")
     motion = f"{motion}. {VIDEO_ACTION if action else VIDEO_LIFE}"
     return f"{motion}. {style}"
@@ -228,8 +233,10 @@ def generate_image(db: Session, project: Project, prompt: str, ref_paths: list[P
             start = "" if scene_ref is not None else "New scene. "
             prompt = (f"{start}{who[0].upper()}{who[1:]}: keep each person's exact face, hair, glasses, marks and "
                       f"outfit from their picture. {prompt}")
+        look = get_look(project)
         graph, out_node = qwen_edit_graph(prompt, names, width, height, s.qwen_steps, seed,
-                                          fast=image_model(db) == "qwen_fast", upscale_to=up)
+                                          fast=image_model(db) == "qwen_fast", upscale_to=up,
+                                          negative=look["negative"] if look else "")
     else:
         graph, out_node = flux2_klein_graph(prompt, names, width, height, s.image_steps, seed,
                                             low_vram=is_low_vram(db), upscale_to=up)
@@ -263,6 +270,8 @@ def generate_clip(db: Session, project: Project, prompt: str, image: Path, folde
         mode = {"14b_fast": "fast", "14b_smart": "full" if action else "hybrid"}.get(model, "full")
         end_name = client.upload_image(end_image) if end_image else None
         negative = f"{WAN_NEGATIVE}，{ACTION_NEGATIVE if action else STATIC_NEGATIVE}"
+        if get_look(project):
+            negative += ", " + get_look(project)["video_negative"]
         w, h = (s.video14_hd_width, s.video14_hd_height) if clip_hd(db) else (s.video14_width, s.video14_height)
         graph, out_node = wan22_14b_graph(prompt, name, w, h, s.video14_frames,
                                           s.video14_fps, s.video14_steps, seed, negative=negative, mode=mode,
