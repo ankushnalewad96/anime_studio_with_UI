@@ -117,7 +117,9 @@ function ProjectPage({ id, go, notify, jobs }: { id: number; go: (s: string) => 
   const load = useCallback(() => api.get<Project>(`/projects/${id}`).then(setP).catch(notify), [id, notify]);
   useEffect(() => { load(); api.get<string[]>("/voices").then(setVoices).catch(() => {}); }, [load]);
   // reload when a master-picture job finishes
-  const doneCount = jobs.jobs.filter((j) => (j.type === "character_master" || j.type === "location_plate") && j.status === "done").length;
+  // Reload the series page whenever a character or place job finishes, so new pictures show at once
+  const doneCount = jobs.jobs.filter((j) => ["character_master", "character_turnaround", "character_expressions", "train_face",
+    "location_plate", "location_ambience"].includes(j.type) && (j.status === "done" || j.status === "failed")).length;
   useEffect(() => { load(); }, [doneCount, load]);
 
   if (!p) return <div className="page">Loading…</div>;
@@ -249,6 +251,7 @@ function CharacterCard({ c, reload, notify, jobs }: { c: Character; reload: () =
   const fileRef = useRef<HTMLInputElement>(null);
   const busy = jobs.jobs.some((j) => j.type === "character_master" && j.params?.character_id === c.id && (j.status === "queued" || j.status === "running"));
   const busySheet = jobs.jobs.some((j) => j.type === "character_turnaround" && j.params?.character_id === c.id && (j.status === "queued" || j.status === "running"));
+  const busyExpr = jobs.jobs.some((j) => j.type === "character_expressions" && j.params?.character_id === c.id && (j.status === "queued" || j.status === "running"));
   const loadMasters = () => api.get<Asset[]>(`/characters/${c.id}/masters`).then(setMasters).catch(notify);
   useEffect(() => { if (open) loadMasters(); }, [open, c.master_asset_id]);
 
@@ -281,8 +284,9 @@ function CharacterCard({ c, reload, notify, jobs }: { c: Character; reload: () =
         {c.master_url && <button disabled={busySheet} title="Front, side and back views plus a face close-up, to check every detail"
           onClick={() => api.post(`/characters/${c.id}/turnaround`).then(jobs.refresh).catch(notify)}>
           {busySheet ? "Making views…" : "Front/side/back views"}</button>}
-        {c.master_url && <button title="The same face in eight expressions (made by itself in the one-click episode)"
-          onClick={() => api.post(`/characters/${c.id}/expressions`).then(jobs.refresh).catch(notify)}>Expressions</button>}
+        {c.master_url && <button disabled={busyExpr} title="The same face in eight expressions (made by itself in the one-click episode)"
+          onClick={() => api.post(`/characters/${c.id}/expressions`).then(jobs.refresh).catch(notify)}>
+          {busyExpr ? "Making expressions…" : "Expressions"}</button>}
         {c.approved && c.face_model !== "training" && <button title="Train this face once on the GPU pod (1 to 2 hours). Usually starts by itself."
           onClick={() => api.post(`/characters/${c.id}/train-face`).then(jobs.refresh).catch(notify)}>
           {c.face_model === "ready" ? "Train face again" : "Train face"}</button>}
