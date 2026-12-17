@@ -248,6 +248,59 @@ def stable_audio_graph(prompt: str, seconds: float, seed: int = 0, negative: str
     return g, "save"
 
 
+# Lip sync: Wan 2.2 S2V 14B (speech-to-video, Apache 2.0). The mouth follows the voice line.
+WAN_S2V_FILES = [
+    ModelFile("diffusion_models", "wan2.2_s2v_14B_fp8_scaled.safetensors",
+              "https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/diffusion_models/wan2.2_s2v_14B_fp8_scaled.safetensors",
+              "UNETLoader", "unet_name", "15.3 GB"),
+    ModelFile("audio_encoders", "wav2vec2_large_english_fp16.safetensors",
+              "https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/audio_encoders/wav2vec2_large_english_fp16.safetensors",
+              "AudioEncoderLoader", "audio_encoder_name", "0.6 GB"),
+    ModelFile("text_encoders", "umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+              "https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/main/split_files/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+              "CLIPLoader", "clip_name", "6.3 GB"),
+    ModelFile("vae", "wan_2.1_vae.safetensors",
+              "https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/vae/wan_2.1_vae.safetensors",
+              "VAELoader", "vae_name", "0.25 GB"),
+]
+
+
+def wan22_s2v_graph(prompt: str, image: str, audio: str, width: int, height: int, length: int = 77,
+                    seed: int = 0, negative: str = "", steps: int = 20, cfg: float = 6.0,
+                    prefix: str = "anime_studio/talk") -> tuple[dict, str]:
+    """Wan 2.2 S2V, one 77-frame part as in the official ComfyUI template (about 4.8 s at 16 fps),
+    including its fix for an over-baked first frame (double the first frame, drop it after decoding)."""
+    width, height = _snap(width, 16), _snap(height, 16)
+    length = max(5, min(77, (length - 1) // 4 * 4 + 1))
+    g = {
+        "unet": {"class_type": "UNETLoader", "inputs": {"unet_name": WAN_S2V_FILES[0].filename, "weight_dtype": "default"}},
+        "shift": {"class_type": "ModelSamplingSD3", "inputs": {"model": ["unet", 0], "shift": 8}},
+        "clip": {"class_type": "CLIPLoader", "inputs": {"clip_name": WAN_S2V_FILES[2].filename, "type": "wan",
+                                                         "device": "default"}},
+        "vae": {"class_type": "VAELoader", "inputs": {"vae_name": WAN_S2V_FILES[3].filename}},
+        "pos": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["clip", 0], "text": prompt}},
+        "neg": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["clip", 0], "text": negative or WAN_NEGATIVE}},
+        "aenc": {"class_type": "AudioEncoderLoader", "inputs": {"audio_encoder_name": WAN_S2V_FILES[1].filename}},
+        "audio": {"class_type": "LoadAudio", "inputs": {"audio": audio}},
+        "aout": {"class_type": "AudioEncoderEncode", "inputs": {"audio_encoder": ["aenc", 0], "audio": ["audio", 0]}},
+        "img": {"class_type": "LoadImage", "inputs": {"image": image}},
+        "s2v": {"class_type": "WanSoundImageToVideo", "inputs": {
+            "positive": ["pos", 0], "negative": ["neg", 0], "vae": ["vae", 0], "width": width, "height": height,
+            "length": length, "batch_size": 1, "audio_encoder_output": ["aout", 0], "ref_image": ["img", 0]}},
+        "ksampler": {"class_type": "KSampler", "inputs": {
+            "model": ["shift", 0], "positive": ["s2v", 0], "negative": ["s2v", 1], "latent_image": ["s2v", 2],
+            "seed": seed, "steps": steps, "cfg": cfg, "sampler_name": "uni_pc", "scheduler": "simple", "denoise": 1.0}},
+        "cut": {"class_type": "LatentCut", "inputs": {"samples": ["ksampler", 0], "dim": "t", "index": 0, "amount": 1}},
+        "cat": {"class_type": "LatentConcat", "inputs": {"samples1": ["cut", 0], "samples2": ["ksampler", 0], "dim": "t"}},
+        "decode": {"class_type": "VAEDecode", "inputs": {"samples": ["cat", 0], "vae": ["vae", 0]}},
+        "trim": {"class_type": "ImageFromBatch", "inputs": {"image": ["decode", 0], "batch_index": 3, "length": 4096}},
+        "video": {"class_type": "CreateVideo", "inputs": {"images": ["trim", 0], "fps": 16.0}},
+        "save": {"class_type": "SaveVideo", "inputs": {
+            "video": ["video", 0], "filename_prefix": prefix, "format": "mp4", "format.codec": "auto"}},
+    }
+    return g, "save"
+
+
 def qwen_edit_graph(prompt: str, ref_images: list[str], width: int, height: int, steps: int = 20,
                     seed: int = 0, fast: bool = False, prefix: str = "anime_studio/img",
                     upscale_to: tuple[int, int] | None = None, negative: str = "",

@@ -657,6 +657,8 @@ function ShotCard({ shot, lines, job, characters, locations, reload, notify, ref
         <div className="row gap wrap">
           {!shot.reuse_of && <button disabled={!!busy} onClick={() => run(`/shots/${shot.id}/images`)}>🖼 {shot.selected_images.length ? "New pictures" : "Make pictures"}</button>}
           {shot.animate && !zoomClips && <button disabled={!!busy} onClick={() => run(`/shots/${shot.id}/clip`)}>🎞 {shot.video_url ? "Re-animate" : "Animate"}</button>}
+          {shot.talking && !zoomClips && <button disabled={!!busy} title={`${shot.talking} speaks on screen here: make the clip again so the mouth moves with the voice (needs the voice first; about 3 to 5 minutes of GPU)`}
+            onClick={() => run(`/shots/${shot.id}/lipsync`)}>👄 Lip sync</button>}
           <button className="ghost" onClick={() => fileRef.current?.click()}>Upload</button>
           <button className="ghost" onClick={() => setOpen(!open)}>{open ? "Close" : "Edit"}</button>
           <input ref={fileRef} type="file" accept="image/*,video/mp4" hidden onChange={(e) => e.target.files?.[0] &&
@@ -946,6 +948,7 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
   const [faceTakes, setFaceTakes] = useState(3);
   const [autoFix, setAutoFix] = useState(true);
   const [autoSound, setAutoSound] = useState(true);
+  const [autoLips, setAutoLips] = useState(true);
   const [smooth, setSmooth] = useState(true);
   const [price, setPrice] = useState(0.74);
   const [password, setPassword] = useState("");
@@ -960,14 +963,14 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
       setInfo(i); setBackend(i.gen_backend); setUrls(i.comfyui_urls); setVideoUrls(i.comfyui_video_urls);
       setClipMode(i.clip_mode); setLowVram(i.low_vram); setVideoModel(i.video_model ?? "5b");
       setImageModel(i.image_model ?? "klein4b"); setUpscale(i.upscale ?? true); setClipHd(i.clip_hd ?? true); setAutoCheck(i.auto_check ?? true); setAutoTrain(i.auto_train ?? true); setTakes(i.clip_takes ?? 1);
-      setFaceTakes(i.face_takes ?? 3); setAutoFix(i.auto_fix ?? true); setAutoSound(i.auto_sound ?? true);
+      setFaceTakes(i.face_takes ?? 3); setAutoFix(i.auto_fix ?? true); setAutoSound(i.auto_sound ?? true); setAutoLips(i.auto_lipsync ?? true);
       setSmooth(i.smooth_motion ?? true); setPrice(i.gpu_price_per_hour ?? 0.74); setVoiceUrl(i.voice_url ?? "");
     } catch (e) { notify(e); } finally { setChecking(false); }
   }, [notify]);
   useEffect(() => { load(); }, [load]);
   const save = () => api.put("/system/settings", {
     gen_backend: backend, comfyui_urls: urls, comfyui_video_urls: videoUrls, clip_mode: clipMode, low_vram: lowVram,
-    video_model: videoModel, image_model: imageModel, upscale, clip_hd: clipHd, auto_check: autoCheck, auto_train: autoTrain, clip_takes: takes, face_takes: faceTakes, auto_fix: autoFix, auto_sound: autoSound, smooth_motion: smooth, gpu_price_per_hour: price, voice_url: voiceUrl,
+    video_model: videoModel, image_model: imageModel, upscale, clip_hd: clipHd, auto_check: autoCheck, auto_train: autoTrain, clip_takes: takes, face_takes: faceTakes, auto_fix: autoFix, auto_sound: autoSound, auto_lipsync: autoLips, smooth_motion: smooth, gpu_price_per_hour: price, voice_url: voiceUrl,
     ...(voicePassword ? { voice_password: voicePassword } : {}),
     // passwords are only sent when you type a new one
     ...(password ? { comfyui_password: password } : {}),
@@ -1044,6 +1047,8 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
           </select>
           <label className="check"><input type="checkbox" checked={autoFix} onChange={(e) => setAutoFix(e.target.checked)} />
             Touch up faces: after a face is made, repair small flaws (hands, glasses, eyes) without redrawing it (Qwen only, one extra picture)</label>
+          <label className="check"><input type="checkbox" checked={autoLips} onChange={(e) => setAutoLips(e.target.checked)} />
+            Lip sync: when a character speaks on screen (not the narrator), the one-click episode makes that shot's clip so the mouth moves with the voice (Wan 2.2 S2V, free; about 3 to 5 minutes of GPU per talking shot)</label>
           <label className="check"><input type="checkbox" checked={autoSound} onChange={(e) => setAutoSound(e.target.checked)} />
             Music & sound: the one-click episode makes scene music, room sound and sound effects (about 15 minutes of GPU per episode)</label>
           <label className="check"><input type="checkbox" checked={smooth} onChange={(e) => setSmooth(e.target.checked)} />

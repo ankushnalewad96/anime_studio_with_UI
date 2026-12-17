@@ -174,7 +174,7 @@ def make_router(auth, before_training) -> APIRouter:
 
 
 MODELS_DIR = LORA_DIR.parent
-_MODEL_FOLDERS = {"checkpoints", "text_encoders", "vae", "diffusion_models", "loras"}
+_MODEL_FOLDERS = {"checkpoints", "text_encoders", "vae", "diffusion_models", "loras", "audio_encoders"}
 _fetches: dict[str, threading.Thread] = {}
 _fetch_errors: dict[str, str] = {}
 

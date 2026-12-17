@@ -112,17 +112,17 @@ class ComfyClient:
         return combo_options(r.json(), node, field)
 
     # -- run --------------------------------------------------------------
-    def upload_image(self, path: Path) -> str:
+    def upload_image(self, path: Path, mime: str = "image/png") -> str:
         try:
-            return self._upload_image(path)
+            return self._upload_image(path, mime)
         except (requests.ConnectionError, requests.Timeout) as e:
             raise _unreachable(self.base) from e
 
-    def _upload_image(self, path: Path) -> str:
+    def _upload_image(self, path: Path, mime: str = "image/png") -> str:
         with open(path, "rb") as f:
             r = requests.post(
                 f"{self.base}/upload/image",
-                files={"image": (f"{uuid.uuid4().hex[:8]}_{path.name}", f, "image/png")},
+                files={"image": (f"{uuid.uuid4().hex[:8]}_{path.name}", f, mime)},
                 data={"overwrite": "true", "type": "input"},
                 headers=self.headers,
                 timeout=120,

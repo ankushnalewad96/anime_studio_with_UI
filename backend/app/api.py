@@ -80,6 +80,7 @@ def system(db: Session = Depends(get_db)):
         "face_takes": int(runtime_value(db, "face_takes") or 1),
         "auto_fix": _truthy(runtime_value(db, "auto_fix")),
         "auto_sound": _truthy(runtime_value(db, "auto_sound")),
+        "auto_lipsync": _truthy(runtime_value(db, "auto_lipsync")),
         "smooth_motion": _truthy(runtime_value(db, "smooth_motion")),
         "gpu_price_per_hour": float(runtime_value(db, "gpu_price_per_hour") or 0),
         "face_check": face_models_ready(),
@@ -161,6 +162,7 @@ class SettingsIn(BaseModel):
     face_takes: int | None = None
     auto_fix: bool | None = None
     auto_sound: bool | None = None
+    auto_lipsync: bool | None = None
     smooth_motion: bool | None = None
     gpu_price_per_hour: float | None = None
     voice_url: str | None = None
@@ -637,6 +639,13 @@ def update_shot(sid: int, body: ShotIn, db: Session = Depends(get_db)):
         setattr(s, k, v)
     db.commit()
     return ser.shot(db, s)
+
+
+@router.post("/shots/{sid}/lipsync")
+def make_lipsync(sid: int, db: Session = Depends(get_db)):
+    s = _get(db, Shot, sid)
+    return ser.job(create_job(db, "lipsync", {"shot_id": s.id}, project_id=s.episode.project_id,
+                              episode_id=s.episode_id, shot_id=s.id))
 
 
 @router.get("/shots/{sid}/assets")

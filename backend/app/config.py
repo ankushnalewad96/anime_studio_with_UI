@@ -79,6 +79,7 @@ class Settings(BaseSettings):
     picture_retries: int = 2   # extra tries for a black/blurry/wrong-face picture
     clip_retries: int = 1      # extra tries for a frozen or black clip (clips are expensive)
     face_takes: int = 3        # versions made of each character's master face; the best is kept, the rest stay to pick from
+    auto_lipsync: bool = True  # talking shots get a clip whose mouth follows the voice (after the voices)
     auto_sound: bool = True    # the one-click episode makes scene music, room sound and sound effects
     auto_fix: bool = True      # after a master face is made, repair small flaws (hands, glasses, eyes) without redrawing it
     clip_takes: int = 1        # versions made of every clip; the quality check keeps the best (1 to 3)

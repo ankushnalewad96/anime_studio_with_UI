@@ -51,6 +51,13 @@ MODELS = {
         ("text_encoders", "t5-base.safetensors",
          "https://huggingface.co/ComfyUI-Wiki/t5-base/resolve/main/t5-base.safetensors"),
     ],
+    # Lip sync (Wan 2.2 S2V 14B, Apache 2.0). The app also asks the pod to fetch these itself.
+    "lipsync": [
+        ("diffusion_models", "wan2.2_s2v_14B_fp8_scaled.safetensors",
+         "https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/diffusion_models/wan2.2_s2v_14B_fp8_scaled.safetensors"),
+        ("audio_encoders", "wav2vec2_large_english_fp16.safetensors",
+         "https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/audio_encoders/wav2vec2_large_english_fp16.safetensors"),
+    ],
     "video": [
         ("diffusion_models", "wan2.2_ti2v_5B_fp16.safetensors",
          "https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/diffusion_models/wan2.2_ti2v_5B_fp16.safetensors"),
@@ -104,7 +111,7 @@ def main() -> None:
     if bad:
         sys.exit(f"Unknown set: {', '.join(bad)}. Choose from: {', '.join(MODELS)}")
     for group, files in MODELS.items():
-        if (only and group not in only) or (not only and group in ("video14", "image_qwen", "audio")):
+        if (only and group not in only) or (not only and group in ("video14", "image_qwen", "audio", "lipsync")):
             continue
         print(f"== {group} models")
         for folder, name, url in files:

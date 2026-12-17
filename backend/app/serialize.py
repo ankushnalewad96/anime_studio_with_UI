@@ -80,6 +80,13 @@ def location(db: Session, loc) -> dict:
             "ambience_url": _asset_url(db, loc.ambience_asset_id)}
 
 
+def _talking(db: Session, s: Shot) -> str:
+    from .pipeline.generate import talking_line
+
+    ln = talking_line(db, s)
+    return ln.speaker if ln is not None else ""
+
+
 def shot(db: Session, s: Shot) -> dict:
     return {
         "id": s.id, "number": s.number, "scene_number": s.scene_number, "scene_title": s.scene_title,
@@ -91,6 +98,7 @@ def shot(db: Session, s: Shot) -> dict:
         "placeholder": has_placeholder_images(db, s),
         "action": _is_action(s), "action_set": s.action, "end_prompt": s.end_prompt or "",
         "location": "" if s.location in (None, "-") else s.location,
+        "talking": _talking(db, s),
         "video_asset_id": s.video_asset_id, "video_url": _asset_url(db, s.video_asset_id),
     }
 

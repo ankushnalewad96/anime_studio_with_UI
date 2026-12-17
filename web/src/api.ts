@@ -34,7 +34,7 @@ export type Shot = {
   refs: string[]; animate: boolean; motion_prompt: string; memory: boolean; overlay_text: string;
   reuse_of: number | null; min_duration: number; notes: string;
   selected_images: number[]; selected_urls: (string | null)[]; placeholder?: boolean;
-  action?: boolean; action_set?: boolean | null; end_prompt?: string; location?: string;
+  action?: boolean; action_set?: boolean | null; end_prompt?: string; location?: string; talking?: string;
   video_asset_id: number | null; video_url: string | null;
 };
 export type Line = {
@@ -56,7 +56,7 @@ export type AppConfig = { gen_backend: string; clip_mode: "ai" | "zoom"; low_vra
 export type SystemInfo = {
   gen_backend: string; comfyui_urls: string; comfyui_video_urls: string; clip_mode: "ai" | "zoom";
   low_vram: boolean; image_size: string; image_workflow: string; video_workflow: string;
-  tts_backend: string; queue_mode: string; video_model?: string; image_model?: string; upscale?: boolean; clip_hd?: boolean; auto_check?: boolean; face_check?: boolean; auto_train?: boolean; clip_takes?: number; face_takes?: number; auto_fix?: boolean; auto_sound?: boolean; smooth_motion?: boolean; gpu_price_per_hour?: number; has_password?: boolean;
+  tts_backend: string; queue_mode: string; video_model?: string; image_model?: string; upscale?: boolean; clip_hd?: boolean; auto_check?: boolean; face_check?: boolean; auto_train?: boolean; clip_takes?: number; face_takes?: number; auto_fix?: boolean; auto_sound?: boolean; auto_lipsync?: boolean; smooth_motion?: boolean; gpu_price_per_hour?: number; has_password?: boolean;
   voice_url?: string; has_voice_password?: boolean;
   voice_server?: { online: boolean; gpu?: string; engines?: string[]; error?: string }; has_video_password?: boolean;
   servers: { url: string; online: boolean; gpu?: string; vram_gb?: number; error?: string; used_for: string[];

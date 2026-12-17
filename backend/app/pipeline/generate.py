@@ -576,6 +576,101 @@ def shot_clip(db: Session, shot: Shot, seed: int | None = None, on_tick=None) ->
     return a.id
 
 
+def talking_line(db: Session, shot: Shot):
+    """The voice line spoken on screen in this shot: said by a character who is in the shot, and not
+    the narrator (the series' most frequent speaker, whose lines are voice-over). None if there is none."""
+    from collections import Counter
+
+    from ..models import Line
+
+    ep = shot.episode
+    counts = Counter(ln.speaker for ln in ep.lines if ln.kind == "voice" and ln.speaker)
+    narrator = counts.most_common(1)[0][0] if counts else ""
+    try:
+        chars = resolve_refs(db, ep.project, shot.refs or [])
+    except Exception:  # noqa: BLE001
+        return None
+    names = set()
+    for c in chars:
+        if hidden_face(c.sheet):
+            continue
+        names |= {c.name.lower(), c.name.split()[0].lower(), *(a.lower() for a in (c.aliases or []))}
+    for ln in sorted((ln for ln in ep.lines if ln.shot_number == shot.number), key=lambda x: x.order):
+        if ln.kind == "voice" and ln.speaker and ln.speaker != narrator and ln.speaker.lower() in names:
+            return ln
+    return None
+
+
+def _line_offset(shot: Shot, line) -> float:
+    """When the line starts inside its shot in the edited video (same rule as the editor)."""
+    from .assemble import GAP, LEAD
+
+    t = LEAD
+    for ln in sorted((x for x in shot.episode.lines if x.shot_number == shot.number), key=lambda x: x.order):
+        if ln.kind != "voice" or not ln.audio_asset_id or ln.duration <= 0:
+            continue
+        if ln.id == line.id:
+            return t
+        t += ln.duration + GAP
+    return t
+
+
+def shot_lipsync(db: Session, shot: Shot, seed: int | None = None, on_tick=None) -> int:
+    """Remake a talking shot's clip so the mouth moves with the voice line (Wan 2.2 S2V)."""
+    from .backends.workflows import WAN_S2V_FILES, wan22_s2v_graph
+    from .sound import ensure_models
+
+    line = talking_line(db, shot)
+    if line is None:
+        raise UserFacingError(f"Nobody in shot {shot.number} speaks on screen, so there is nothing to lip sync.")
+    if not line.audio_asset_id:
+        raise UserFacingError(f"Make the voices first: shot {shot.number}'s line has no voice yet.")
+    src = shot
+    if shot.reuse_of:
+        src = next((s for s in shot.episode.shots if s.number == shot.reuse_of), shot)
+    if not src.selected_images:
+        raise UserFacingError(f"Shot {shot.number} has no picture yet. Make the pictures first.")
+    project = shot.episode.project
+    img = db.get(Asset, src.selected_images[0])
+    voice = storage.abs_path(db.get(Asset, line.audio_asset_id).path)
+    s = get_settings()
+    folder = f"projects/{project.id}/ep{shot.episode.number}/clips"
+    seed = seed if seed is not None else random.randint(1, 2**30)
+    offset = _line_offset(shot, line)
+    frames = int((offset + line.duration + 0.3) * 16) + 1
+    backend = runtime_value(db, "gen_backend")
+    if backend == "mock":
+        rel, out = storage.new_path(folder, ".mp4")
+        mock.mock_clip(storage.abs_path(img.path), out, min(4.8, frames / 16), 16, s.video_width, s.video_height)
+    else:
+        client = comfy_client(db, _server(db, "video"))
+        ensure_models(db, client, WAN_S2V_FILES, "lip sync", on_tick)
+        with tempfile.TemporaryDirectory() as tmp:  # the voice, starting exactly when it starts in the video
+            wav = Path(tmp) / f"line{line.id}.wav"
+            subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(voice), "-af",
+                            f"adelay={int(offset * 1000)}:all=1,apad=pad_dur=0.5", "-ar", "16000", "-ac", "1",
+                            str(wav)], check=True)
+            audio_name = client.upload_image(wav, "audio/wav")
+        name = client.upload_image(storage.abs_path(img.path))
+        speaker = line.speaker
+        prompt = compose_video_prompt(project, f"{speaker} is talking, clearly speaking the words with natural lip "
+                                               "movement and small natural head and eye movement, same face", False, True)
+        w, h = s.video14_width, s.video14_height
+        if on_tick:
+            on_tick.step = f"Lip sync for shot {shot.number}"
+        graph, node = wan22_s2v_graph(prompt, name, audio_name, w, h, frames, seed)
+        rel, out = storage.new_path(folder, ".mp4")
+        out.write_bytes(client.run(graph, node, on_tick=on_tick)[0][1])
+    a = Asset(project_id=project.id, kind="video", path=rel, shot_id=shot.id,
+              meta={"lipsync": True, "line_id": line.id, "from_image": img.id, "seed": seed, "model": "wan22_s2v",
+                    "backend": backend})
+    db.add(a)
+    db.flush()
+    shot.video_asset_id = a.id
+    db.commit()
+    return a.id
+
+
 EXPRESSIONS = ("neutral", "happy smiling", "laughing", "sad with teary eyes", "angry", "surprised",
                "embarrassed and blushing", "determined")
 

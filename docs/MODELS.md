@@ -14,6 +14,7 @@ Checked in December 2026. Licenses can change, so check a model's page before yo
 | Front/side/back views | **Qwen-Image-Edit 2511 Multiple-Angles LoRA** (fal) | Apache 2.0 | Turns the camera around the person for real side and back views; this PC downloads it and sends it to the pod by itself |
 | Scene music | **ACE-Step 1.5 turbo** | MIT | Instrumental music per scene, mood guessed from the scene; the pod downloads it by itself (9.3 GB) |
 | Room sound and sound effects | **Stable Audio Open 1.0** | Stability AI Community Licence (free for commercial use under 1 million US dollars yearly revenue) | Looped background sound per place and the script's SFX lines; the pod downloads it by itself (5.4 GB) |
+| Lip sync | **Wan 2.2 S2V 14B** (speech-to-video) | Apache 2.0 | Talking shots (a character on screen, not the narrator) get a clip whose mouth follows the voice; up to about 5 seconds a line; the pod downloads it by itself (15.9 GB) |
 | Voices with emotion (GPU) | **Qwen3-TTS 1.7B CustomVoice** | Apache 2.0 | English, Mandarin (+8 more); acting note per line |
 | Indian-language voices (GPU) | **Indic Parler-TTS** (AI4Bharat) | Apache 2.0 | Hindi, Tamil, Telugu, Bengali and more; named voices |
 | Script translation (GPU) | **Qwen3 8B** | Apache 2.0 | Dub scripts and acting notes; editable in the app |

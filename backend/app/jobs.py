@@ -20,7 +20,7 @@ from .models import Asset, Character, Episode, Job, Line, Short, Shot, Speaker
 log = logging.getLogger(__name__)
 
 GPU_TYPES = {"shot_images", "shot_clip", "character_master", "character_turnaround", "character_expressions",
-             "train_face", "location_plate", "sound", "scene_music", "location_ambience"}
+             "train_face", "location_plate", "sound", "scene_music", "location_ambience", "lipsync"}
 
 
 # ---------------------------------------------------------------------------
@@ -218,6 +218,14 @@ def _location_plate(db, job, progress, tick):
     loc = db.get(Location, job.params["location_id"])
     progress(0.05, f"Making the empty picture of {loc.name}")
     return {"asset_id": location_plate(db, loc, on_tick=tick)}
+
+
+def _lipsync(db, job, progress, tick):
+    from .pipeline.generate import shot_lipsync
+
+    shot = db.get(Shot, job.params["shot_id"])
+    progress(0.05, f"Lip sync for shot {shot.number}")
+    return {"asset_id": shot_lipsync(db, shot, on_tick=tick)}
 
 
 def _sound(db, job, progress, tick):
@@ -543,10 +551,16 @@ def _produce(db, job, progress, tick):
     clip_jobs = []
     from .pipeline.generate import clip_mode
 
+    from .pipeline.generate import _truthy as _on, talking_line
+
+    lipsync = real_mode and clip_mode(db) == "ai" and _on(runtime_value(db, "auto_lipsync"))
+    talking = {s.id for s in shots if lipsync and talking_line(db, s) is not None}
     if job.params.get("animate", True) and clip_mode(db) == "ai":
         every = bool(job.params.get("animate_all", True))
         for s in shots:
             new_pics = (s.reuse_of or s.number) in img_jobs
+            if s.id in talking:
+                continue  # made with lip sync after the voices instead
             if (s.animate or every) and (not s.video_asset_id or new_pics):
                 dep = img_jobs.get(s.reuse_of or s.number)
                 j = create_job(db, "shot_clip", {"shot_id": s.id}, project_id=ep.project_id, episode_id=ep.id,
@@ -563,6 +577,16 @@ def _produce(db, job, progress, tick):
     v = create_job(db, "voices", {"episode_id": ep.id, "shot_numbers": nums}, project_id=ep.project_id,
                    episode_id=ep.id, depends_on=[acting.id] if acting else None)
     created.append(v.id)
+    for s in shots:
+        if s.id in talking:
+            cur = db.get(Asset, s.video_asset_id) if s.video_asset_id else None
+            new_pics = (s.reuse_of or s.number) in img_jobs
+            if cur is None or not (cur.meta or {}).get("lipsync") or new_pics:
+                dep = img_jobs.get(s.reuse_of or s.number)
+                j = create_job(db, "lipsync", {"shot_id": s.id}, project_id=ep.project_id, episode_id=ep.id,
+                               shot_id=s.id, depends_on=[v.id] + ([dep] if dep else []))
+                clip_jobs.append(j.id)
+                created.append(j.id)
     sound = None
     if real_mode and job.params.get("sound", True) and _truthy(runtime_value(db, "auto_sound")):
         # Scene music, room sound and effects (after the voices, so the music fits each scene's length)
@@ -593,6 +617,7 @@ HANDLERS = {
     "character_turnaround": _character_turnaround,
     "location_plate": _location_plate,
     "sound": _sound,
+    "lipsync": _lipsync,
     "scene_music": _scene_music,
     "location_ambience": _location_ambience,
     "train_face": _train_face,
