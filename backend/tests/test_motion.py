@@ -146,3 +146,12 @@ def test_smooth_clip(tmp_path):
     assert out != src and abs(_fps(out) - 30) < 0.5
     assert smooth_clip(src, 30) == out  # done once, then reused
     assert smooth_clip(out, 30) == out  # already smooth
+
+
+def test_comfy_failure_text():
+    from app.pipeline.backends.comfyui import _failure_text
+
+    assert "stopped" in _failure_text({"messages": [["execution_interrupted", {}]]})
+    assert "out of memory" in _failure_text({"messages": [["execution_error", {"exception_message": "CUDA out of memory"}]]})
+    assert "without a reason" in _failure_text({"messages": []})
+    assert "KSampler" in _failure_text({"messages": [["execution_error", {"node_type": "KSampler", "exception_message": "x"}]]})

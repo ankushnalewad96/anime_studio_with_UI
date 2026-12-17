@@ -181,9 +181,7 @@ class ComfyClient:
                 entry = h[prompt_id]
                 status = entry.get("status", {})
                 if status.get("status_str") == "error":
-                    msgs = [m for m in status.get("messages", []) if m[0] == "execution_error"]
-                    detail = msgs[0][1].get("exception_message", "") if msgs else ""
-                    raise ComfyError(f"ComfyUI failed: {detail}".strip())
+                    raise ComfyError(_failure_text(status))
                 if status.get("completed", True):
                     return entry.get("outputs", {})
             elif time.time() - last_check >= 10:
@@ -237,6 +235,26 @@ class ComfyClient:
         if not files:
             raise ComfyError("ComfyUI finished but returned no files")
         return files
+
+
+def _failure_text(status: dict) -> str:
+    """A readable reason from ComfyUI's history status (it is sometimes empty)."""
+    msgs = status.get("messages", []) or []
+    kinds = [m[0] for m in msgs if isinstance(m, (list, tuple)) and m]
+    if "execution_interrupted" in kinds:
+        return "The GPU job was stopped (Stop button, or another program interrupted ComfyUI). Press Retry."
+    for m in msgs:
+        if isinstance(m, (list, tuple)) and len(m) > 1 and m[0] == "execution_error":
+            e = m[1] or {}
+            text = (e.get("exception_message") or "").strip()
+            node = f" in node {e.get('node_type')}" if e.get("node_type") else ""
+            kind = e.get("exception_type") or "error"
+            if "out of memory" in text.lower() or "OutOfMemory" in kind:
+                return ("The GPU ran out of memory. Stop other jobs on the pod (voices, training) and press Retry; "
+                        "if it keeps happening, untick HD clips in Settings.")
+            return f"ComfyUI failed{node}: {text or kind}"
+    return ("ComfyUI failed without a reason (often the pod ran out of memory or ComfyUI restarted). "
+            "Press Retry; if it fails again, open the pod's ComfyUI log on RunPod.")
 
 
 def _explain_error(r: requests.Response) -> str:
