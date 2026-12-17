@@ -21,7 +21,7 @@ class FakeClient:
     def model_files(self, node, field):
         return ["RealESRGAN_x4plus.safetensors"]
 
-    def run(self, graph, out_node, on_tick=None):
+    def run(self, graph, out_node, on_tick=None, timeout_s=None):
         FakeClient.graphs.append((self.url, self.password, graph))
         import io
         buf = io.BytesIO()

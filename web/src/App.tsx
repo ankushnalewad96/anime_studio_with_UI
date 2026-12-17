@@ -1193,6 +1193,9 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
             {info.voice_server.online
               ? `online · ${info.voice_server.gpu} · voices: ${(info.voice_server.engines ?? []).join(" + ")}`
               : `offline (${info.voice_server.error})`}
+            {info.voice_server.online && typeof info.voice_server.disk_free_gb === "number" && info.voice_server.disk_free_gb < 15 &&
+              <div className="bad"><b>⚠ The pod's disk is almost full ({info.voice_server.disk_free_gb} GB free).</b> A full disk crashes
+                ComfyUI and the voice server. In RunPod open Storage and make the network volume bigger (160 GB), then restart the pod.</div>}
             {info.voice_server.online && !(info.voice_server.engines ?? []).includes("indic") &&
               <div>⚠ Indian-language voices are not running. Check HF_TOKEN on the pod (see the setup guide).</div>}
           </div>

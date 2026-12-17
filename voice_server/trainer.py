@@ -184,6 +184,19 @@ _fetches: dict[str, threading.Thread] = {}
 _fetch_errors: dict[str, str] = {}
 
 
+DISK_MARGIN = 5 * 10**9  # always leave 5 GB free for ComfyUI's outputs and temporary files
+
+
+def disk_free_gb(path: Path = MODELS_DIR) -> float | None:
+    try:
+        p = path
+        while not p.exists() and p != p.parent:
+            p = p.parent
+        return round(shutil.disk_usage(p).free / 1e9, 1)
+    except OSError:
+        return None
+
+
 def _download(url: str, dest: Path) -> None:
     import requests
 
@@ -192,6 +205,13 @@ def _download(url: str, dest: Path) -> None:
     try:
         with requests.get(url, stream=True, timeout=60) as r:
             r.raise_for_status()
+            # Never fill the disk: a full network volume crashes ComfyUI and this server too
+            need = int(r.headers.get("Content-Length") or 0) + DISK_MARGIN
+            free = shutil.disk_usage(dest.parent).free
+            if need > free:
+                raise RuntimeError(
+                    f"The pod's disk is too full: {free / 1e9:.0f} GB free, this file needs {need / 1e9:.0f} GB. "
+                    "In RunPod open Storage, make the network volume bigger (160 GB), restart the pod, then Retry.")
             with open(part, "wb") as f:
                 for chunk in r.iter_content(8 << 20):
                     f.write(chunk)

@@ -327,7 +327,7 @@ def generate_image(db: Session, project: Project, prompt: str, ref_paths: list[P
     else:
         graph, out_node = flux2_klein_graph(prompt, names, width, height, s.image_steps, seed,
                                             low_vram=is_low_vram(db), upscale_to=up)
-    files = client.run(graph, out_node, on_tick=on_tick)
+    files = client.run(graph, out_node, on_tick=on_tick, timeout_s=s.picture_timeout_s)
     out.write_bytes(files[0][1])
     return rel
 

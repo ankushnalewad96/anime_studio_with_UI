@@ -109,7 +109,17 @@ def health(_: None = Depends(auth)):
         pass
     return {"ok": True, "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu",
             "engines": ["qwen"] + (["indic"] if indic else []), "translate_model": LLM_MODEL,
-            "languages": sorted(set(QWEN_LANGS) | (INDIC_LANGS if indic else set()))}
+            "languages": sorted(set(QWEN_LANGS) | (INDIC_LANGS if indic else set())),
+            "disk_free_gb": _disk_free()}
+
+
+def _disk_free():
+    try:
+        from trainer import disk_free_gb
+
+        return disk_free_gb()
+    except Exception:  # noqa: BLE001
+        return None
 
 
 class TTSIn(BaseModel):

@@ -112,7 +112,10 @@ def run_job(job_id: str) -> None:
     def tick(elapsed: float, state: str = "") -> None:
         if int(elapsed) % 10 < 2:
             t = f"{int(elapsed) // 60} min {int(elapsed) % 60:02d} s" if elapsed >= 60 else f"{int(elapsed)} s"
-            if state == "running":
+            if state == "running" and elapsed >= 180:
+                msg = (f"Working on the GPU… {t} (the first picture after a pod start loads the models from "
+                       "the network disk, which can take a few minutes; it stops by itself after 15 minutes)")
+            elif state == "running":
                 msg = f"Working on the GPU… {t}"
             elif state.startswith("waiting"):
                 msg = f"In line on the GPU ({state.split()[1]} ahead)… {t}"

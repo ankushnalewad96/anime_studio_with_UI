@@ -200,7 +200,14 @@ class ComfyClient:
                 except TypeError:
                     on_tick(time.time() - start)
             time.sleep(2)
-        raise ComfyError(f"ComfyUI did not finish within {timeout_s} s")
+        try:  # free the pod for the next job instead of leaving the stuck one running
+            requests.post(f"{self.base}/interrupt", headers=self.headers, timeout=15)
+        except requests.RequestException:
+            pass
+        raise ComfyError(
+            f"The pod did not finish this in {timeout_s // 60} minutes, so it was stopped. The pod is probably "
+            "stuck (often its disk is full or ComfyUI froze). On RunPod open the pod, press Connect, open "
+            "ComfyUI and look at its log; if it is frozen, restart the pod, then press Retry.")
 
     def download_outputs(self, outputs: dict, node_id: str | None = None) -> list[tuple[str, bytes]]:
         files: list[tuple[str, bytes]] = []
@@ -225,10 +232,10 @@ class ComfyClient:
                     files.append((item["filename"], r.content))
         return files
 
-    def run(self, graph: dict, output_node: str, on_tick=None) -> list[tuple[str, bytes]]:
+    def run(self, graph: dict, output_node: str, on_tick=None, timeout_s: int | None = None) -> list[tuple[str, bytes]]:
         try:
             pid = self.queue(graph)
-            outputs = self.wait(pid, on_tick=on_tick)
+            outputs = self.wait(pid, timeout_s=timeout_s, on_tick=on_tick)
             files = self.download_outputs(outputs, output_node)
         except (requests.ConnectionError, requests.Timeout) as e:
             raise _unreachable(self.base) from e

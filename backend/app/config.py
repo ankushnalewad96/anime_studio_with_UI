@@ -33,6 +33,7 @@ class Settings(BaseSettings):
     voice_url: str = ""
     voice_password: str = ""
     comfyui_timeout_s: int = 3600
+    picture_timeout_s: int = 900  # one picture never takes 15 minutes: after that the pod is stuck
 
     # Small GPU (6-8 GB): keeps the picture model's text encoder in normal RAM,
     # uses smaller reference pictures and caps the picture size at 1280x720.

@@ -24,7 +24,7 @@ def _figure(w, h):
     return Image.fromarray(a)
 
 
-def _run(self, graph, out_node, on_tick=None):
+def _run(self, graph, out_node, on_tick=None, timeout_s=None):
     lat = graph["latent"]["inputs"]
     w, h = lat["width"], lat["height"]
     im = _figure(w, h)
