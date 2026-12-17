@@ -182,3 +182,47 @@ def ensure_on_pod(db: Session, client, chars: list[Character]) -> list[tuple[str
                 continue
         out.append((c.lora_file, 0.9 if len(use) == 1 else 0.75))
     return out[:3]
+
+
+_angles_checked: dict[str, bool] = {}
+
+
+def ensure_angles(db: Session, client) -> bool:
+    """True when the pod has the multiple-angles LoRA (for real front/side/back views). If it doesn't,
+    this PC downloads it once (Apache 2.0) and uploads it through the voice server, like trained faces."""
+    from .backends.workflows import QWEN_ANGLES_FILE as F
+
+    if _angles_checked.get(client.base):
+        return True
+    try:
+        if F.filename in client.model_files(F.node, F.field):
+            _angles_checked[client.base] = True
+            return True
+    except Exception as e:  # noqa: BLE001
+        log.warning("Could not list LoRAs on %s: %s", client.base, e)
+        return False
+    url, pw = voice_server(db)
+    if not url:
+        return False
+    local = storage.abs_path(f"models/{F.filename}")
+    try:
+        if not local.exists():
+            local.parent.mkdir(parents=True, exist_ok=True)
+            log.info("Downloading the multiple-angles LoRA to this PC")
+            with requests.get(F.url, stream=True, timeout=600) as r:
+                r.raise_for_status()
+                tmp = local.with_suffix(".part")
+                with open(tmp, "wb") as f:
+                    for chunk in r.iter_content(1 << 20):
+                        f.write(chunk)
+                tmp.replace(local)
+        with open(local, "rb") as f:
+            r = requests.put(f"{url}/loras/{F.filename}", data=f, headers=_headers(pw), timeout=1800)
+        if not r.ok:
+            log.warning("Upload of the angles LoRA failed: %s %s", r.status_code, r.text[:200])
+            return False
+    except Exception as e:  # noqa: BLE001  (views are still asked for in words)
+        log.warning("Could not get the angles LoRA onto the pod: %s", e)
+        return False
+    _angles_checked[client.base] = True
+    return True

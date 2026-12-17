@@ -77,6 +77,8 @@ def system(db: Session = Depends(get_db)):
         "auto_check": _truthy(runtime_value(db, "auto_check")),
         "auto_train": _truthy(runtime_value(db, "auto_train")),
         "clip_takes": int(runtime_value(db, "clip_takes") or 1),
+        "face_takes": int(runtime_value(db, "face_takes") or 1),
+        "auto_fix": _truthy(runtime_value(db, "auto_fix")),
         "smooth_motion": _truthy(runtime_value(db, "smooth_motion")),
         "gpu_price_per_hour": float(runtime_value(db, "gpu_price_per_hour") or 0),
         "face_check": face_models_ready(),
@@ -155,6 +157,8 @@ class SettingsIn(BaseModel):
     auto_check: bool | None = None
     auto_train: bool | None = None
     clip_takes: int | None = None
+    face_takes: int | None = None
+    auto_fix: bool | None = None
     smooth_motion: bool | None = None
     gpu_price_per_hour: float | None = None
     voice_url: str | None = None
@@ -176,6 +180,8 @@ def update_settings(body: SettingsIn, db: Session = Depends(get_db)):
                 raise HTTPException(400, "video_model must be 5b, 14b, 14b_smart or 14b_fast")
             if k == "clip_takes" and v not in (1, 2, 3):
                 raise HTTPException(400, "clip_takes must be 1, 2 or 3")
+            if k == "face_takes" and v not in (1, 2, 3, 4):
+                raise HTTPException(400, "face_takes must be 1 to 4")
             if k == "clip_mode" and v not in ("ai", "zoom"):
                 raise HTTPException(400, "clip_mode must be ai or zoom")
             set_runtime_value(db, k, v.strip() if isinstance(v, str) else v)

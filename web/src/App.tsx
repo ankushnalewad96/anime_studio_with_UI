@@ -819,6 +819,8 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
   const [autoCheck, setAutoCheck] = useState(true);
   const [autoTrain, setAutoTrain] = useState(true);
   const [takes, setTakes] = useState(1);
+  const [faceTakes, setFaceTakes] = useState(3);
+  const [autoFix, setAutoFix] = useState(true);
   const [smooth, setSmooth] = useState(true);
   const [price, setPrice] = useState(0.74);
   const [password, setPassword] = useState("");
@@ -833,13 +835,14 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
       setInfo(i); setBackend(i.gen_backend); setUrls(i.comfyui_urls); setVideoUrls(i.comfyui_video_urls);
       setClipMode(i.clip_mode); setLowVram(i.low_vram); setVideoModel(i.video_model ?? "5b");
       setImageModel(i.image_model ?? "klein4b"); setUpscale(i.upscale ?? true); setClipHd(i.clip_hd ?? true); setAutoCheck(i.auto_check ?? true); setAutoTrain(i.auto_train ?? true); setTakes(i.clip_takes ?? 1);
+      setFaceTakes(i.face_takes ?? 3); setAutoFix(i.auto_fix ?? true);
       setSmooth(i.smooth_motion ?? true); setPrice(i.gpu_price_per_hour ?? 0.74); setVoiceUrl(i.voice_url ?? "");
     } catch (e) { notify(e); } finally { setChecking(false); }
   }, [notify]);
   useEffect(() => { load(); }, [load]);
   const save = () => api.put("/system/settings", {
     gen_backend: backend, comfyui_urls: urls, comfyui_video_urls: videoUrls, clip_mode: clipMode, low_vram: lowVram,
-    video_model: videoModel, image_model: imageModel, upscale, clip_hd: clipHd, auto_check: autoCheck, auto_train: autoTrain, clip_takes: takes, smooth_motion: smooth, gpu_price_per_hour: price, voice_url: voiceUrl,
+    video_model: videoModel, image_model: imageModel, upscale, clip_hd: clipHd, auto_check: autoCheck, auto_train: autoTrain, clip_takes: takes, face_takes: faceTakes, auto_fix: autoFix, smooth_motion: smooth, gpu_price_per_hour: price, voice_url: voiceUrl,
     ...(voicePassword ? { voice_password: voicePassword } : {}),
     // passwords are only sent when you type a new one
     ...(password ? { comfyui_password: password } : {}),
@@ -907,6 +910,15 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
             <option value={2}>2 (better picks, about twice the clip cost)</option>
             <option value={3}>3 (best, most expensive)</option>
           </select>
+          <label>Versions of each character's face (the best is chosen for you; the others stay under Edit to pick from)</label>
+          <select value={faceTakes} onChange={(e) => setFaceTakes(+e.target.value)}>
+            <option value={1}>1 (cheapest)</option>
+            <option value={2}>2</option>
+            <option value={3}>3 (recommended, a face is made once per character)</option>
+            <option value={4}>4 (most choice)</option>
+          </select>
+          <label className="check"><input type="checkbox" checked={autoFix} onChange={(e) => setAutoFix(e.target.checked)} />
+            Touch up faces: after a face is made, repair small flaws (hands, glasses, eyes) without redrawing it (Qwen only, one extra picture)</label>
           <label className="check"><input type="checkbox" checked={smooth} onChange={(e) => setSmooth(e.target.checked)} />
             Smooth motion: add in-between frames to calm clips when editing (free, on this PC's CPU, about 1 min per clip once)</label>
           <label>GPU price per hour, for the cost estimate ($)</label>

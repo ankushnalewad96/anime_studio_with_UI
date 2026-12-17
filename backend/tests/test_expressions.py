@@ -25,3 +25,17 @@ def test_old_stubble_suggestion_is_replaced():
     assert c.sheet["hair"] == "my own hair"  # the user's own text stays
     assert "stubble" in extra_negative([c])
     assert "youthful 18-year-old face" in identity_text(c.sheet)
+
+
+def test_angles_lora_and_hidden_face():
+    from app.pipeline.backends.workflows import QWEN_ANGLES_FILE, qwen_edit_graph
+    from app.pipeline.sheets import SUGGESTED, hidden_face
+
+    g, _ = qwen_edit_graph("<sks> back view eye-level shot wide shot. p", ["a.png"], 1328, 752, angles=True)
+    assert g["angles"]["inputs"]["lora_name"] == QWEN_ANGLES_FILE.filename
+    assert g["ksampler"]["inputs"]["model"] == ["angles", 0]
+    assert "angles" not in qwen_edit_graph("p", ["a.png"], 1328, 752)[0]
+    stranger = SimpleNamespace(key="STRANGER", sheet=SUGGESTED["STRANGER"])
+    assert hidden_face(stranger.sheet) and not hidden_face(SUGGESTED["Y18"])
+    assert "visible face" in extra_negative([stranger])
+    assert identity_text(stranger.sheet).startswith("face completely hidden")

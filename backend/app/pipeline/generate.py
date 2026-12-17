@@ -206,7 +206,7 @@ def has_placeholder_images(db: Session, shot: Shot) -> bool:
 def generate_image(db: Session, project: Project, prompt: str, ref_paths: list[Path], folder: str,
                    seed: int | None, label: str, on_tick=None, ref_labels: list[str] | None = None,
                    scene_ref: Path | None = None, characters: list[Character] | None = None,
-                   avoid: str = "", best: bool = False) -> str:
+                   avoid: str = "", best: bool = False, angle: str = "") -> str:
     """Make one picture and return its relative path.
 
     scene_ref: an earlier picture of the same shot. The new picture copies its place, light, people
@@ -249,7 +249,11 @@ def generate_image(db: Session, project: Project, prompt: str, ref_paths: list[P
             prompt = (f"{start}{who[0].upper()}{who[1:]}: keep each person's exact face, hair, glasses, marks and "
                       f"outfit from their picture. {prompt}")
         look = get_look(project)
-        from .faces import ensure_on_pod, trigger_for
+        from .faces import ensure_angles, ensure_on_pod, trigger_for
+
+        use_angles = bool(angle) and ensure_angles(db, client)
+        if use_angles:  # the angles LoRA turns the camera around the person in picture 1
+            prompt = f"<sks> {angle}. {prompt}"
 
         loras = ensure_on_pod(db, client, characters or [])
         if loras:  # trained faces: name each one by its trigger word
@@ -260,7 +264,7 @@ def generate_image(db: Session, project: Project, prompt: str, ref_paths: list[P
         negative = ", ".join(x for x in ((look["negative"] if look else ""), avoid) if x)
         graph, out_node = qwen_edit_graph(prompt, names, width, height, s.qwen_steps, seed,
                                           fast=image_model(db) == "qwen_fast" and not best, upscale_to=up,
-                                          negative=negative, loras=loras)
+                                          negative=negative, loras=loras, angles=use_angles)
     else:
         graph, out_node = flux2_klein_graph(prompt, names, width, height, s.image_steps, seed,
                                             low_vram=is_low_vram(db), upscale_to=up)
@@ -614,6 +618,8 @@ def tile_grid(cells: list[tuple[str, Path]], out: Path, cols: int = 4, cw: int =
     sheet.save(out)
 
 
+TURN_ANGLES = {"Front": "front view eye-level shot wide shot", "Side": "left side view eye-level shot wide shot",
+               "Back": "back view eye-level shot wide shot", "Face": "front view eye-level shot close-up"}
 TURN_VIEWS = (
     ("Front", "full-body front view, standing straight facing the camera, arms relaxed at the sides, whole "
               "figure from head to shoes visible"),
@@ -653,7 +659,8 @@ def character_turnaround(db: Session, character: Character, seed: int | None = N
         rel, sd, qc = _best_of(db, lambda sd, p=prompt, lb=label: generate_image(
                                    db, project, p, [master_path], f"projects/{project.id}/characters/cells", sd,
                                    f"{character.name} {lb.lower()} view", on_tick, ref_labels=[character.name],
-                                   avoid=avoid + (", face, eyes, looking at the camera" if lb == "Back" else ""), best=True),
+                                   avoid=avoid + (", face, eyes, looking at the camera" if lb == "Back" else ""), best=True,
+                                   angle=TURN_ANGLES[lb]),
                                lambda path, f=face_view, lb=label: check_image(
                                    path, [master_path] if f else None, hide_face=hidden and lb != "Back"),
                                seed + i * 101, 1)
@@ -684,17 +691,80 @@ def character_master(db: Session, character: Character, seed: int | None = None,
          "five fingers, fabric texture") if sheet else "",
     )
     seed = seed if seed is not None else random.randint(1, 2**30)
-    rel, seed, qc = _best_of(db, lambda sd: generate_image(db, project, prompt, [], f"projects/{project.id}/characters",
-                                                           sd, f"{character.name} master", on_tick,
-                                                           avoid=extra_negative([character]), best=True),
-                             lambda path: check_image(path, hide_face=hidden_face(character.sheet)), seed, get_settings().picture_retries)
-    a = Asset(project_id=project.id, kind="master", path=rel, meta={"prompt": prompt, "character_id": character.id,
-                                                                 "backend": runtime_value(db, "gen_backend"),
-                                                                 "seed": seed, **({"quality": qc} if qc else {})})
-    db.add(a)
-    db.flush()
-    character.master_asset_id = a.id  # newest becomes the master; older ones stay under "Edit"
+    real = runtime_value(db, "gen_backend") != "mock"
+    hidden = hidden_face(character.sheet)
+    takes = max(1, min(4, int(runtime_value(db, "face_takes") or 1))) if real else 1
+    tries = []  # several versions, the best is kept and the others stay under "Edit" to pick from
+    for t in range(takes):
+        rel, sd, qc = _best_of(db, lambda sd: generate_image(db, project, prompt, [], f"projects/{project.id}/characters",
+                                                             sd, f"{character.name} master {t + 1}/{takes}", on_tick,
+                                                             avoid=extra_negative([character]), best=True),
+                               lambda path: check_image(path, hide_face=hidden), seed + t * 7919, 1)
+        tries.append((rel, sd, qc, _master_score(storage.abs_path(rel), qc, hidden)))
+    tries.sort(key=lambda x: x[3])  # best last, so it is also the newest
+    for rel, sd, qc, score in tries:
+        a = Asset(project_id=project.id, kind="master", path=rel,
+                  meta={"prompt": prompt, "character_id": character.id, "backend": runtime_value(db, "gen_backend"),
+                        "seed": sd, "take_score": round(score, 3), **({"quality": qc} if qc else {})})
+        db.add(a)
+        db.flush()
+    best = a
+    if real and _truthy(runtime_value(db, "auto_fix")) and image_model(db).startswith("qwen"):
+        fixed = spot_fix(db, project, character, storage.abs_path(best.path), on_tick)
+        if fixed:
+            best = Asset(project_id=project.id, kind="master", path=fixed,
+                         meta={**best.meta, "fixed_from": best.id})
+            db.add(best)
+            db.flush()
+    character.master_asset_id = best.id  # newest becomes the master; older ones stay under "Edit"
     character.approved = False  # a new face needs your OK before the one-click episode uses it
     character.lora_status = ""  # and a new trained face
     db.commit()
-    return a.id
+    return best.id
+
+
+def _master_score(path: Path, qc: dict, hidden: bool) -> float:
+    """Rank versions of a master: passes the check, one clear face (none for a hidden face), sharp."""
+    from .quality import face_features
+
+    score = float((qc or {}).get("score", 1.0))
+    try:
+        n = len(face_features(path))
+    except Exception:  # noqa: BLE001
+        n = -1
+    if n >= 0:
+        score += (0.5 if n == 0 else -0.5) if hidden else (0.5 if n == 1 else -0.3)
+    sharp = float((qc or {}).get("sharpness", 0) or 0)
+    return score + min(sharp, 400.0) / 4000.0
+
+
+FIX_PROMPT = ("Keep picture 1 exactly as it is: the same person, face, age, hair, body, pose, outfit, "
+              "background, lighting, colours and framing. Only repair small flaws: hands with five natural "
+              "fingers, intact unbroken glasses lenses and frames, clean symmetrical eyes and teeth, crisp "
+              "clean details. Change nothing else")
+
+
+def spot_fix(db: Session, project: Project, character: Character, path: Path, on_tick=None) -> str | None:
+    """Repair small flaws in a finished picture without redrawing it (an edit pass on the picture itself).
+    Returns the repaired picture, or None when the repair changed the person or failed the check."""
+    from .quality import face_similarity
+
+    hidden = hidden_face(character.sheet)
+    try:
+        rel = generate_image(db, project, FIX_PROMPT, [path], f"projects/{project.id}/characters", None,
+                             f"{character.name} touch-up", on_tick, ref_labels=[character.name],
+                             avoid=extra_negative([character]), best=True)
+    except Exception as e:  # noqa: BLE001  (the unfixed picture is fine to keep)
+        log.warning("Touch-up of %s failed: %s", character.name, e)
+        return None
+    out = storage.abs_path(rel)
+    qc = check_image(out, hide_face=hidden)
+    if not qc.ok:
+        log.info("Touch-up of %s failed the check (%s), keeping the original", character.name, qc.problems)
+        return None
+    if not hidden:
+        sim = face_similarity(out, path)
+        if sim is not None and sim < 0.5:
+            log.info("Touch-up changed %s's face (%.2f), keeping the original", character.name, sim)
+            return None
+    return rel

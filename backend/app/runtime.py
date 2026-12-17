@@ -6,7 +6,7 @@ from .config import get_settings
 from .models import Setting
 
 EDITABLE = ("gen_backend", "comfyui_urls", "comfyui_video_urls", "clip_mode", "low_vram",
-            "comfyui_password", "comfyui_video_password", "video_model", "image_model", "upscale", "clip_hd", "auto_check", "auto_train", "clip_takes", "smooth_motion",
+            "comfyui_password", "comfyui_video_password", "video_model", "image_model", "upscale", "clip_hd", "auto_check", "auto_train", "clip_takes", "face_takes", "auto_fix", "smooth_motion",
             "gpu_price_per_hour",
             "voice_url", "voice_password")
 SECRET = ("comfyui_password", "comfyui_video_password", "voice_password")  # never sent back to the browser

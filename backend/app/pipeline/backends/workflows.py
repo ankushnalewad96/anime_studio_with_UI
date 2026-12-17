@@ -97,6 +97,13 @@ QWEN_EDIT_FILES = [
               "https://huggingface.co/lightx2v/Qwen-Image-Edit-2511-Lightning/resolve/main/Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors",
               "LoraLoaderModelOnly", "lora_name", "0.8 GB"),
 ]
+# Multiple-angles LoRA for Qwen-Image-Edit 2511 (Apache 2.0): turns the camera around the person in
+# picture 1 ("<sks> left side view eye-level shot wide shot"), for real front/side/back views.
+# Optional: without it the views are asked for in words.
+QWEN_ANGLES_FILE = ModelFile(
+    "loras", "qwen-image-edit-2511-multiple-angles-lora.safetensors",
+    "https://huggingface.co/fal/Qwen-Image-Edit-2511-Multiple-Angles-LoRA/resolve/main/qwen-image-edit-2511-multiple-angles-lora.safetensors",
+    "LoraLoaderModelOnly", "lora_name", "small")
 
 WORKFLOW_FILES = {"flux2_klein_4b": FLUX2_KLEIN_FILES, "qwen_edit_2511": QWEN_EDIT_FILES, "wan22_ti2v_5b": WAN22_5B_FILES,
                   "wan22_i2v_14b": WAN22_14B_FILES}
@@ -185,7 +192,7 @@ def flux2_klein_graph(prompt: str, ref_images: list[str], width: int, height: in
 def qwen_edit_graph(prompt: str, ref_images: list[str], width: int, height: int, steps: int = 20,
                     seed: int = 0, fast: bool = False, prefix: str = "anime_studio/img",
                     upscale_to: tuple[int, int] | None = None, negative: str = "",
-                    loras: list[tuple[str, float]] | None = None) -> tuple[dict, str]:
+                    loras: list[tuple[str, float]] | None = None, angles: bool = False) -> tuple[dict, str]:
     """Qwen-Image-Edit 2511 (Apache 2.0, 20B) making a new picture from up to 3 reference pictures
     (the characters' masters), as in the official ComfyUI template but starting from an empty
     16:9 latent. Needs a 24 GB GPU. fast=True uses the 4-step Lightning LoRA (Apache 2.0)."""
@@ -204,6 +211,10 @@ def qwen_edit_graph(prompt: str, ref_images: list[str], width: int, height: int,
         g[f"face{i}"] = {"class_type": "LoraLoaderModelOnly", "inputs": {
             "model": model, "lora_name": name, "strength_model": strength}}
         model = [f"face{i}", 0]
+    if angles:
+        g["angles"] = {"class_type": "LoraLoaderModelOnly", "inputs": {
+            "model": model, "lora_name": QWEN_ANGLES_FILE.filename, "strength_model": 0.9}}
+        model = ["angles", 0]
     if fast:
         g["lora"] = {"class_type": "LoraLoaderModelOnly", "inputs": {
             "model": model, "lora_name": "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors",
