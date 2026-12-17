@@ -6,3 +6,6 @@ __pycache__/
 node_modules/
 web/dist/
 .venv/
+
+# Pictures copied out of Docker with "docker compose cp" (never commit them)
+studio-pictures/
