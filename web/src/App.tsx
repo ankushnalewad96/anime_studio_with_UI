@@ -869,7 +869,7 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
         <select value={imageModel} onChange={(e) => setImageModel(e.target.value)}>
           <option value="qwen">Qwen-Image-Edit 2511: best pictures and faces (runs on the rented GPU, about 1 min each)</option>
           <option value="qwen_fast">Qwen-Image-Edit 2511 fast 4-step (rented GPU, about 15 s each, a bit less detail)</option>
-          <option value="klein4b">FLUX.2 klein 4B (runs on your 6 GB PC, free, lower quality)</option>
+          <option value="klein4b">FLUX.2 klein 4B (runs on your own PC, free, no pod needed for pictures)</option>
         </select>
         <label className="check"><input type="checkbox" checked={upscale} onChange={(e) => setUpscale(e.target.checked)} />
           Sharpen pictures to full HD (1920 × 1080) with Real-ESRGAN</label>
