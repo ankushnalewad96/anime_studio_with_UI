@@ -30,6 +30,16 @@ def asset(a: Asset | None) -> dict | None:
             "created_at": a.created_at.isoformat() if a.created_at else None}
 
 
+def _sheet_url(db: Session, aid: int | None, master_id: int | None) -> str | None:
+    """A front/side/back or expression sheet, shown only while it belongs to the current master face."""
+    if not aid:
+        return None
+    a = db.get(Asset, aid)
+    if not a or (a.meta or {}).get("from_master") != master_id:
+        return None
+    return storage.url(a.path)
+
+
 def _asset_url(db: Session, aid: int | None) -> str | None:
     if not aid:
         return None
@@ -41,8 +51,8 @@ def character(db: Session, c: Character) -> dict:
     return {"id": c.id, "key": c.key, "name": c.name, "description": c.description, "aliases": c.aliases or [],
             "master_asset_id": c.master_asset_id, "master_url": _asset_url(db, c.master_asset_id),
             "master_placeholder": is_placeholder(db, c.master_asset_id), "approved": bool(c.approved),
-            "sheet": c.sheet or {}, "turnaround_url": _asset_url(db, c.turnaround_asset_id),
-            "expressions_url": _asset_url(db, c.expressions_asset_id),
+            "sheet": c.sheet or {}, "turnaround_url": _sheet_url(db, c.turnaround_asset_id, c.master_asset_id),
+            "expressions_url": _sheet_url(db, c.expressions_asset_id, c.master_asset_id),
             "face_model": c.lora_status or "", "face_model_file": c.lora_file or ""}
 
 

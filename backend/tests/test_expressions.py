@@ -39,3 +39,24 @@ def test_angles_lora_and_hidden_face():
     assert hidden_face(stranger.sheet) and not hidden_face(SUGGESTED["Y18"])
     assert "visible face" in extra_negative([stranger])
     assert identity_text(stranger.sheet).startswith("face completely hidden")
+
+
+def test_framing_check_and_centred_crop(tmp_path):
+    from PIL import ImageDraw
+
+    from app.pipeline.generate import _framed, subject_box
+    from app.pipeline.quality import Check
+
+    def pic(name, box):
+        im = Image.new("RGB", (768, 1344), (200, 202, 206))
+        ImageDraw.Draw(im).rectangle(box, fill=(40, 30, 30))
+        p = tmp_path / name
+        im.save(p)
+        return p
+
+    good = pic("good.png", (300, 100, 470, 1250))
+    edge = pic("edge.png", (600, 200, 767, 700))
+    assert _framed(Check(), good).ok
+    assert not _framed(Check(), edge).ok
+    x0, _, x1, _ = subject_box(good)
+    assert abs(x0 - 300) < 10 and abs(x1 - 470) < 10

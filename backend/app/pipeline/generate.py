@@ -206,7 +206,8 @@ def has_placeholder_images(db: Session, shot: Shot) -> bool:
 def generate_image(db: Session, project: Project, prompt: str, ref_paths: list[Path], folder: str,
                    seed: int | None, label: str, on_tick=None, ref_labels: list[str] | None = None,
                    scene_ref: Path | None = None, characters: list[Character] | None = None,
-                   avoid: str = "", best: bool = False, angle: str = "") -> str:
+                   avoid: str = "", best: bool = False, angle: str = "",
+                   size: tuple[int, int] | None = None) -> str:
     """Make one picture and return its relative path.
 
     scene_ref: an earlier picture of the same shot. The new picture copies its place, light, people
@@ -216,9 +217,9 @@ def generate_image(db: Session, project: Project, prompt: str, ref_paths: list[P
     backend = runtime_value(db, "gen_backend")
     rel, out = storage.new_path(folder, ".png")
     if backend == "mock":
-        mock.mock_image(prompt, ref_paths, *image_size(db), out, label=label, seed=seed)
+        mock.mock_image(prompt, ref_paths, *(size or image_size(db)), out, label=label, seed=seed)
         return rel
-    width, height = image_size(db)
+    width, height = size or image_size(db)
     if image_model(db).startswith("qwen") and is_low_vram(db) and \
             not str(runtime_value(db, "comfyui_video_urls") or "").strip():
         raise UserFacingError(
@@ -588,7 +589,7 @@ def character_expressions(db: Session, character: Character, seed: int | None = 
         rel, sd, qc = _best_of(db, lambda sd, p=prompt, e=expr: generate_image(
                                    db, project, p, [master_path], f"projects/{project.id}/characters/cells", sd,
                                    f"{character.name} {e}", on_tick, ref_labels=[character.name], avoid=avoid,
-                                   best=True),
+                                   best=True, size=EXPR_SIZE),
                                lambda path: check_image(path, None if hidden else [master_path], hide_face=hidden),
                                seed + i * 101, 1)
         cells.append((expr, storage.abs_path(rel)))
@@ -603,6 +604,51 @@ def character_expressions(db: Session, character: Character, seed: int | None = 
     character.expressions_asset_id = a.id
     db.commit()
     return a.id
+
+
+def subject_box(path_or_im) -> tuple[int, int, int, int] | None:
+    """Box around the person on a plain studio background (pixels that differ from the corners)."""
+    import numpy as np
+    from PIL import Image
+
+    im = path_or_im if isinstance(path_or_im, Image.Image) else Image.open(path_or_im)
+    small = im.convert("RGB").resize((160, int(160 * im.height / im.width)))
+    a = np.asarray(small).astype(np.int16)
+    h, w = a.shape[:2]
+    k = max(2, w // 20)
+    bg = np.median(np.concatenate([a[:k, :k].reshape(-1, 3), a[:k, -k:].reshape(-1, 3)]), axis=0)
+    diff = np.abs(a - bg).max(axis=2) > 28
+    cols, rows = np.where(diff.mean(axis=0) > 0.02)[0], np.where(diff.mean(axis=1) > 0.02)[0]
+    if len(cols) == 0 or len(rows) == 0:
+        return None
+    sx, sy = im.width / w, im.height / h
+    return int(cols[0] * sx), int(rows[0] * sy), int((cols[-1] + 1) * sx), int((rows[-1] + 1) * sy)
+
+
+def _framed(qc, path: Path, full_body: bool = True):
+    """Fail a sheet picture whose person is cut off at the sides or too small (and so badly framed)."""
+    if not qc.ok:
+        return qc
+    try:
+        from PIL import Image
+
+        with Image.open(path) as im:
+            w, h = im.size
+            box = subject_box(im)
+    except Exception:  # noqa: BLE001
+        return qc
+    if box is None:
+        qc.fail("no person found", 0.8)
+        return qc
+    x0, y0, x1, y1 = box
+    m = w * 0.015
+    if x0 <= m and x1 >= w - m:
+        qc.fail("person cut off at both sides", 0.6)
+    elif full_body and (y1 - y0) < 0.55 * h:
+        qc.fail("person too small or not whole", 0.6)
+    elif abs((x0 + x1) / 2 - w / 2) > 0.25 * w:
+        qc.fail("person not centred", 0.4)
+    return qc
 
 
 def tile_grid(cells: list[tuple[str, Path]], out: Path, cols: int = 4, cw: int = 384, ch: int = 480) -> None:
@@ -624,7 +670,10 @@ def tile_grid(cells: list[tuple[str, Path]], out: Path, cols: int = 4, cw: int =
             w, h = im.size
             tw = min(w, int(h * cw / ch))  # a portrait slice from the middle of a wide picture
             th = min(h, int(tw * ch / cw))
-            left, top = (w - tw) // 2, max(0, int((h - th) * (0.2 if ch < 600 else 0.5)))
+            box = subject_box(im)
+            cx = (box[0] + box[2]) // 2 if box else w // 2  # keep the person in the middle of the cell
+            left = min(max(0, cx - tw // 2), w - tw)
+            top = max(0, int((h - th) * (0.2 if ch < 600 else 0.5)))
             im = im.crop((left, top, left + tw, top + th)).resize((cw, ch), Image.LANCZOS)
         r, c = divmod(n, cols)
         x, y = gap + c * (cw + gap), gap + r * (ch + label_h + gap)
@@ -635,8 +684,10 @@ def tile_grid(cells: list[tuple[str, Path]], out: Path, cols: int = 4, cw: int =
     sheet.save(out)
 
 
+# Sheet pictures are made upright (about 1 megapixel), so a whole standing person fills the frame
+TURN_SIZE, EXPR_SIZE = (768, 1344), (896, 1120)
 TURN_ANGLES = {"Front": "front view eye-level shot wide shot", "Side": "left side view eye-level shot wide shot",
-               "Back": "back view eye-level shot wide shot", "Face": "front view eye-level shot close-up"}
+               "Back": "back view eye-level shot wide shot", "Face": ""}
 TURN_VIEWS = (
     ("Front", "full-body front view, standing straight facing the camera, arms relaxed at the sides, whole "
               "figure from head to shoes visible"),
@@ -644,7 +695,8 @@ TURN_VIEWS = (
              "profile of the head are seen, whole figure from head to shoes visible"),
     ("Back", "full-body back view, the person turned away from the camera so only the back of the head, the "
              "back and the heels are seen, face not visible, whole figure from head to shoes visible"),
-    ("Face", "large detailed close-up of the head and face, front view"),
+    ("Face", "head-and-shoulders portrait, front view, the whole head with hair and both ears and the "
+             "shoulders in the picture, centred"),
 )
 
 
@@ -678,14 +730,15 @@ def character_turnaround(db: Session, character: Character, seed: int | None = N
                                    db, project, p, [master_path], f"projects/{project.id}/characters/cells", sd,
                                    f"{character.name} {lb.lower()} view", on_tick, ref_labels=[character.name],
                                    avoid=avoid + (", face, eyes, looking at the camera" if lb == "Back" else ""), best=True,
-                                   angle=TURN_ANGLES[lb]),
-                               lambda path, f=face_view, lb=label: check_image(
+                                   angle=TURN_ANGLES[lb], size=TURN_SIZE),
+                               lambda path, f=face_view, lb=label: _framed(check_image(
                                    path, [master_path] if f else None, hide_face=hidden and lb != "Back"),
-                               seed + i * 101, 1)
+                                   path, full_body=lb != "Face"),
+                               seed + i * 101, 2 if label == "Side" else 1)
         cells.append((label, storage.abs_path(rel)))
         metas.append({"view": label, "path": rel, "seed": sd, **({"quality": qc} if qc else {})})
     rel, out = storage.new_path(f"projects/{project.id}/characters", ".png")
-    tile_grid(cells, out, cols=4, cw=384, ch=704)
+    tile_grid(cells, out, cols=4, cw=384, ch=672)
     a = Asset(project_id=project.id, kind="turnaround", path=rel,
               meta={"character_id": character.id, "from_master": master.id, "seed": seed, "cells": metas,
                     "backend": runtime_value(db, "gen_backend")})
