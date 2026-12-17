@@ -118,7 +118,8 @@ def run_job(job_id: str) -> None:
                 msg = f"In line on the GPU ({state.split()[1]} ahead)… {t}"
             else:
                 msg = f"Waiting for the GPU… {t}"
-            job.message = msg
+            step = getattr(tick, "step", "")
+            job.message = f"{step}: {msg}" if step else msg
             db.commit()
 
     try:

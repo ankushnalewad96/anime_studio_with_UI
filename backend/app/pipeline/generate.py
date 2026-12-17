@@ -251,7 +251,14 @@ def generate_image(db: Session, project: Project, prompt: str, ref_paths: list[P
         look = get_look(project)
         from .faces import ensure_angles, ensure_on_pod, trigger_for
 
-        use_angles = bool(angle) and ensure_angles(db, client)
+        if angle and on_tick is not None:
+            before = getattr(on_tick, "step", "")
+            _step(on_tick, "Putting the free camera-angle add-on on the pod (only once, a few minutes)")
+            on_tick(0.0, "running")
+            use_angles = ensure_angles(db, client)
+            _step(on_tick, before)
+        else:
+            use_angles = bool(angle) and ensure_angles(db, client)
         if use_angles:  # the angles LoRA turns the camera around the person in picture 1
             prompt = f"<sks> {angle}. {prompt}"
 
@@ -271,6 +278,15 @@ def generate_image(db: Session, project: Project, prompt: str, ref_paths: list[P
     files = client.run(graph, out_node, on_tick=on_tick)
     out.write_bytes(files[0][1])
     return rel
+
+
+def _step(on_tick, text: str) -> None:
+    """Name the picture being made, so the Jobs panel shows e.g. "Side view (2 of 4)"."""
+    if on_tick is not None:
+        try:
+            on_tick.step = text
+        except AttributeError:
+            pass
 
 
 def generate_clip(db: Session, project: Project, prompt: str, image: Path, folder: str,
@@ -560,6 +576,7 @@ def character_expressions(db: Session, character: Character, seed: int | None = 
     seed = seed if seed is not None else random.randint(1, 2**30)
     cells, metas = [], []
     for i, expr in enumerate(EXPRESSIONS):
+        _step(on_tick, f"{expr.split(' with ')[0].split(' and ')[0].capitalize()} ({i + 1} of {len(EXPRESSIONS)})")
         prompt = compose_image_prompt(
             project,
             f"Head-and-shoulders portrait of the exact same single person as picture 1, {expr} expression. "
@@ -646,6 +663,7 @@ def character_turnaround(db: Session, character: Character, seed: int | None = N
     seed = seed if seed is not None else random.randint(1, 2**30)
     cells, metas = [], []
     for i, (label, view) in enumerate(TURN_VIEWS):
+        _step(on_tick, f"{label} view ({i + 1} of {len(TURN_VIEWS)})")
         if hidden and label == "Face":
             view = "close-up of the head and shoulders, the face hidden in deep shadow, only the chin and mouth lit"
         prompt = compose_image_prompt(
@@ -696,6 +714,7 @@ def character_master(db: Session, character: Character, seed: int | None = None,
     takes = max(1, min(4, int(runtime_value(db, "face_takes") or 1))) if real else 1
     tries = []  # several versions, the best is kept and the others stay under "Edit" to pick from
     for t in range(takes):
+        _step(on_tick, f"Version {t + 1} of {takes}")
         rel, sd, qc = _best_of(db, lambda sd: generate_image(db, project, prompt, [], f"projects/{project.id}/characters",
                                                              sd, f"{character.name} master {t + 1}/{takes}", on_tick,
                                                              avoid=extra_negative([character]), best=True),
@@ -710,6 +729,7 @@ def character_master(db: Session, character: Character, seed: int | None = None,
         db.flush()
     best = a
     if real and _truthy(runtime_value(db, "auto_fix")) and image_model(db).startswith("qwen"):
+        _step(on_tick, "Touch-up of the best version")
         fixed = spot_fix(db, project, character, storage.abs_path(best.path), on_tick)
         if fixed:
             best = Asset(project_id=project.id, kind="master", path=fixed,
