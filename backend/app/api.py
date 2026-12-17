@@ -231,6 +231,15 @@ def update_project(pid: int, body: ProjectIn, db: Session = Depends(get_db)):
             v = [_lang(x) for x in v if x != "en"]
         if k == "look" and v and v not in LOOKS:
             raise HTTPException(400, f"look must be one of: {', '.join(LOOKS)} (or empty)")
+        if k == "look" and v and v != p.look:
+            # A new look: fill each character's detail sheet (only empty fields) and ask for new faces
+            from .pipeline.sheets import suggested_sheet
+
+            for c in p.characters:
+                sug = suggested_sheet(c.key)
+                if sug:
+                    c.sheet = {**sug, **{a: b for a, b in (c.sheet or {}).items() if str(b).strip()}}
+                c.approved = False
         setattr(p, k, v)
     db.commit()
     return ser.project(db, p)

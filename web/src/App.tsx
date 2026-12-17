@@ -380,12 +380,19 @@ function StyleEditor({ p, reload, notify }: { p: Project; reload: () => void; no
   const [style, setStyle] = useState(p.style_suffix);
   const [video, setVideo] = useState(p.video_style);
   const [look, setLook] = useState(p.look ?? "");
+  const [saved, setSaved] = useState("");
+  const saveStyle = (newLook = look) => {
+    setSaved("Saving…");
+    api.patch<Project>(`/projects/${p.id}`, { style_suffix: style, video_style: video, look: newLook })
+      .then((r) => { setLook(r.look ?? ""); setSaved(`✓ Saved${r.look ? " (" + (looks.find((l) => l.key === r.look)?.name ?? r.look) + ")" : ""}. Now press Generate on each character.`); reload(); })
+      .catch((e) => { setSaved("✗ Not saved"); notify(e); });
+  };
   const [looks, setLooks] = useState<{ key: string; name: string }[]>([]);
   useEffect(() => { api.get<{ key: string; name: string }[]>("/looks").then(setLooks).catch(() => {}); }, []);
   return (
     <div className="stack">
       <label>Look</label>
-      <select value={look} onChange={(e) => setLook(e.target.value)}>
+      <select value={look} onChange={(e) => { setLook(e.target.value); saveStyle(e.target.value); }}>
         <option value="">Style words from the production pack, as written</option>
         {looks.map((l) => <option key={l.key} value={l.key}>{l.name}</option>)}
       </select>
@@ -395,7 +402,8 @@ function StyleEditor({ p, reload, notify }: { p: Project; reload: () => void; no
       <textarea rows={3} value={style} onChange={(e) => setStyle(e.target.value)} />
       <label>Motion style (added to every clip prompt)</label>
       <textarea rows={2} value={video} onChange={(e) => setVideo(e.target.value)} />
-      <button onClick={() => api.patch(`/projects/${p.id}`, { style_suffix: style, video_style: video, look }).then(reload).catch(notify)}>Save style</button>
+      <button onClick={() => saveStyle()}>Save style</button>
+      {saved && <div className={saved.startsWith("✗") ? "err" : "muted"}><b>{saved}</b></div>}
     </div>
   );
 }
