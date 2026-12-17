@@ -110,7 +110,7 @@ def face_features(path: Path) -> list[np.ndarray]:
     if faces is None:
         return []
     faces = sorted(faces, key=lambda f: -(f[2] * f[3]))
-    return [rec.feature(rec.alignCrop(img, f)).flatten() for f in faces[:4]]
+    return [rec.feature(rec.alignCrop(img, f)).flatten() for f in faces[:6]]
 
 
 def face_similarity(path: Path, master: Path) -> float | None:
@@ -127,10 +127,63 @@ def face_similarity(path: Path, master: Path) -> float | None:
     return max(float(rec.match(f.reshape(1, -1), b[0].reshape(1, -1), cv2.FaceRecognizerSF_FR_COSINE)) for f in a)
 
 
+def match_faces(sims: list[list[float]]) -> list[float | None]:
+    """Pair each character with a different face in the picture, best pairs first.
+
+    sims[m][f] is how much face f looks like character m's master. Returns, for each character,
+    the similarity of the face given to them, or None when there were fewer faces than characters
+    (that person is turned away or out of frame, which is allowed)."""
+    pairs = sorted(((s, m, f) for m, row in enumerate(sims) for f, s in enumerate(row)), reverse=True)
+    got: list[float | None] = [None] * len(sims)
+    used: set[int] = set()
+    for s, m, f in pairs:
+        if got[m] is None and f not in used:
+            got[m] = s
+            used.add(f)
+    return got
+
+
+def faces_vs_masters(path: Path, masters: list[Path]) -> list[float | None] | None:
+    """For each master picture, how much its own face in `path` looks like it (None = model missing)."""
+    models = _face_models()
+    if models is None:
+        return None
+    import cv2
+
+    rec = models[1]
+    faces = face_features(path)
+    sims = []
+    for m in masters:
+        mf = face_features(m)
+        if not mf:
+            sims.append([-1.0] * len(faces))  # master without a detectable face: never blames anyone
+            continue
+        sims.append([float(rec.match(f.reshape(1, -1), mf[0].reshape(1, -1), cv2.FaceRecognizerSF_FR_COSINE))
+                     for f in faces])
+    got = match_faces(sims)
+    return [None if g is None or g < -0.5 else g for g in got]
+
+
+def _judge_faces(c: Check, sims: list[float | None], names: list[str] | None, what: str) -> None:
+    """Fail the check when a visible face was given to a character but does not look like them."""
+    seen = [s for s in sims if s is not None]
+    if not seen:
+        return
+    c.details["face"] = min(seen)
+    if len(sims) > 1:
+        c.details["faces"] = [None if s is None else round(s, 3) for s in sims]
+    c.score += sum(seen) / len(seen)
+    bad = [i for i, s in enumerate(sims) if s is not None and s < FACE_MIN]
+    if bad:
+        who = ", ".join(names[i] if names and i < len(names) else f"person {i + 1}" for i in bad)
+        c.fail(f"{what} ({who})" if len(sims) > 1 else what, 0.5)
+
+
 # ---------------------------------------------------------------------------
 # Pictures and clips
 # ---------------------------------------------------------------------------
-def check_image(path: Path, masters: list[Path] | None = None, hide_face: bool = False) -> Check:
+def check_image(path: Path, masters: list[Path] | None = None, hide_face: bool = False,
+                names: list[str] | None = None) -> Check:
     c = Check()
     with Image.open(path) as im:
         a = _gray(im)
@@ -142,14 +195,12 @@ def check_image(path: Path, masters: list[Path] | None = None, hide_face: bool =
         c.fail("blank")
     elif sharp < BLUR_MIN:
         c.fail("blurry", 0.5)
-    # Only a picture of one character can be compared fairly (with several, faces may be turned away)
-    if c.ok and masters and len(masters) == 1:
-        sim = face_similarity(path, masters[0])
-        if sim is not None:
-            c.details["face"] = sim
-            c.score += sim
-            if sim < FACE_MIN:
-                c.fail("face does not match the character", 0.5)
+    # Every visible face is paired with one character (each face used once) and must look like them.
+    # Someone turned away simply has no face to pair, which is fine.
+    if c.ok and masters:
+        sims = faces_vs_masters(path, masters)
+        if sims is not None:
+            _judge_faces(c, sims, names, "face does not match the character")
     if c.ok and hide_face and face_features(path):
         c.fail("the face should stay hidden in shadow", 0.5)
     return c
@@ -162,7 +213,7 @@ def clip_frames(path: Path, fps: int = 8, size: tuple[int, int] = (160, 90)) -> 
     return np.frombuffer(r.stdout, np.uint8).reshape(-1, h, w)
 
 
-def check_clip(path: Path, masters: list[Path] | None = None) -> Check:
+def check_clip(path: Path, masters: list[Path] | None = None, names: list[str] | None = None) -> Check:
     c = Check()
     try:
         frames = clip_frames(path)
@@ -181,26 +232,22 @@ def check_clip(path: Path, masters: list[Path] | None = None) -> Check:
         c.fail("black")
     elif motion < MOTION_MIN:
         c.fail("almost no motion")
-    # Faces drift during a clip: compare the middle and last frames with the character's master
-    if c.ok and masters and len(masters) == 1 and face_models_ready():
-        sims = []
+    # Faces drift during a clip: compare the middle and last frames with each character's master
+    if c.ok and masters and face_models_ready():
+        per: list[list[float]] = [[] for _ in masters]
         for at in ("50%", "last"):
             frame = path.with_suffix(f".{'mid' if at == '50%' else 'end'}.png")
             try:
                 args = ["-sseof", "-0.2"] if at == "last" else ["-ss", f"{max(0.0, len(frames) / 16):.2f}"]
                 subprocess.run(["ffmpeg", "-v", "error", "-y", *args, "-i", str(path), "-frames:v", "1", str(frame)],
                                check=True)
-                s = face_similarity(frame, masters[0])
-                if s is not None:
-                    sims.append(s)
+                for i, s in enumerate(faces_vs_masters(frame, masters) or []):
+                    if s is not None:
+                        per[i].append(s)
             except Exception:  # noqa: BLE001
                 pass
             finally:
                 frame.unlink(missing_ok=True)
-        if sims:
-            sim = sum(sims) / len(sims)
-            c.details["face"] = sim
-            c.score += sim
-            if sim < FACE_MIN:
-                c.fail("face changes during the clip", 0.5)
+        sims = [sum(x) / len(x) if x else None for x in per]
+        _judge_faces(c, sims, names, "face changes during the clip")
     return c

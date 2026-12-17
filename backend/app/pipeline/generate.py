@@ -169,14 +169,20 @@ def video_model(db: Session) -> str:
 
 
 def _master_paths(chars: list[Character], db: Session) -> list[Path]:
-    paths = []
+    return _masters_named(chars, db)[0]
+
+
+def _masters_named(chars: list[Character], db: Session) -> tuple[list[Path], list[str]]:
+    """Master pictures and the matching character names (characters without a picture are left out)."""
+    paths, names = [], []
     for c in chars:
         if not c.master_asset_id:
             continue  # characters without a picture (e.g. a hidden-face stranger) use the text only
         a = db.get(Asset, c.master_asset_id)
         if a:
             paths.append(storage.abs_path(a.path))
-    return paths
+            names.append(c.name)
+    return paths, names
 
 
 _PLACEHOLDER_CACHE: dict[tuple[str, float], bool] = {}
@@ -509,7 +515,7 @@ def shot_images(db: Session, shot: Shot, count: int = 2, seed: int | None = None
         )
     refs = _master_paths(chars, db)
     shown = [c for c in chars if not hidden_face(c.sheet)]
-    masters_only = _master_paths(shown, db)
+    masters_only, shown_names = _masters_named(shown, db)
     hide = bool(chars) and not shown  # only hidden-face characters: no face may show
     ref_labels = [c.name for c in chars if c.master_asset_id and db.get(Asset, c.master_asset_id)]
     if len(chars) == 1 and chars[0].expressions_asset_id and len(refs) == 1:
@@ -548,7 +554,7 @@ def shot_images(db: Session, shot: Shot, count: int = 2, seed: int | None = None
             db, lambda seed_: generate_image(db, project, p, refs, f"projects/{project.id}/ep{ep.number}/shots",
                                              seed_, f"Shot {shot.number} · {label}", on_tick, ref_labels=ref_labels,
                                              scene_ref=first if i > 0 else None, characters=chars),
-            lambda path: check_image(path, masters_only, hide_face=hide), sd, get_settings().picture_retries)
+            lambda path: check_image(path, masters_only, hide_face=hide, names=shown_names), sd, get_settings().picture_retries)
         if i == 0:
             first = storage.abs_path(rel)
         a = Asset(project_id=project.id, kind="image", path=rel, shot_id=shot.id,
@@ -585,10 +591,11 @@ def shot_clip(db: Session, shot: Shot, seed: int | None = None, on_tick=None) ->
     closeup = not action and bool(re.search(r"close-?up|portrait|head and shoulders", src_shot.prompt or "", re.I))
     # "Still" shots get gentle living motion; close-ups get the soft donghua style (open models do this well)
     motion = shot.motion_prompt.strip() or (CLOSEUP_MOTION if closeup else AUTO_MOTION)
-    try:
-        masters = _master_paths(resolve_refs(db, project, src_shot.refs or []), db)
+    try:  # every character whose face shows is checked for drift, each against their own master
+        masters, names = _masters_named([c for c in resolve_refs(db, project, src_shot.refs or [])
+                                         if not hidden_face(c.sheet)], db)
     except Exception:  # noqa: BLE001
-        masters = []
+        masters, names = [], []
     end_img = None
     if (src_shot.end_prompt or "").strip() and len(src_shot.selected_images) > 1:
         if video_model(db).startswith("14b"):
@@ -600,7 +607,7 @@ def shot_clip(db: Session, shot: Shot, seed: int | None = None, on_tick=None) ->
         db, lambda seed_: generate_clip(db, project, prompt, storage.abs_path(img.path),
                                         f"projects/{project.id}/ep{ep.number}/clips", seed_, on_tick, action=action,
                                         end_image=storage.abs_path(end_img.path) if end_img else None),
-        lambda path: check_clip(path, masters), seed, get_settings().clip_retries, takes=clip_takes(db))
+        lambda path: check_clip(path, masters, names), seed, get_settings().clip_retries, takes=clip_takes(db))
     parts = 1
     if not end_img and _truthy(runtime_value(db, "extend_clips")):
         need = shot_seconds(shot)

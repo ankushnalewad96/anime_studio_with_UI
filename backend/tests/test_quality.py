@@ -114,3 +114,19 @@ def test_cost_estimate():
             assert c.put("/api/system/settings", json={"clip_takes": 5}).status_code == 400
         finally:
             c.put("/api/system/settings", json={"image_model": "klein4b", "video_model": "5b", "clip_takes": 2})
+
+
+def test_group_shot_checks_every_face():
+    # Two characters, two faces: each gets their own best face, never the same one twice
+    assert quality.match_faces([[0.6, 0.2], [0.55, 0.1]]) == [0.6, 0.1]
+    # Three characters but only two faces (one turned away): that one is simply not judged
+    assert quality.match_faces([[0.5, 0.1], [0.2, 0.45], [0.3, 0.3]]) == [0.5, 0.45, None]
+    ok = quality.Check()
+    quality._judge_faces(ok, [0.5, 0.45, None], ["Yuto", "Ayane", "Mio"], "face does not match the character")
+    assert ok.ok and ok.details["faces"] == [0.5, 0.45, None]
+    bad = quality.Check()
+    quality._judge_faces(bad, [0.5, 0.1], ["Yuto", "Ayane"], "face does not match the character")
+    assert not bad.ok and bad.problems == ["face does not match the character (Ayane)"]
+    one = quality.Check()
+    quality._judge_faces(one, [0.1], ["Yuto"], "face does not match the character")
+    assert one.problems == ["face does not match the character"]
