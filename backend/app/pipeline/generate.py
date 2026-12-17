@@ -17,7 +17,7 @@ from ..runtime import runtime_value
 from .backends import mock
 from .looks import get_look, strip_pack_style
 from .sheets import extra_negative, hidden_face, same_person_key, sheet_text, shot_details
-from .quality import check_clip, check_image
+from .quality import check_clip, check_image, face_features
 from .backends.comfyui import ComfyClient
 from .backends.workflows import (ACTION_NEGATIVE, STATIC_NEGATIVE, WAN_NEGATIVE, fill_custom, flux2_klein_graph, load_custom,
                                  UPSCALE_MODEL, qwen_edit_graph,
@@ -536,8 +536,10 @@ def shot_images(db: Session, shot: Shot, count: int = 2, seed: int | None = None
     details = shot_details(chars)  # every character's locked face and body, in every picture
     if loc:
         details = ", ".join(x for x in (details, f"Location, always the same: {loc.name}, {loc.description}") if x)
-    prompt = compose_image_prompt(project, shot.prompt.strip().rstrip(", .") + extra, details)
-    end_prompt = (compose_image_prompt(project, shot.end_prompt.strip().rstrip(", .") + extra, details)
+    # The pack's own style words are removed first, so the fight words added after them are kept
+    prompt = compose_image_prompt(project, strip_pack_style(shot.prompt.strip()).rstrip(", .") + extra, details)
+    end_prompt = (compose_image_prompt(project, strip_pack_style(shot.end_prompt.strip()).rstrip(", .") + extra,
+                                       details)
                   if (shot.end_prompt or "").strip() else "")
     ids = []
     base_seed = seed if seed is not None else random.randint(1, 2**30)
@@ -955,15 +957,35 @@ def character_turnaround(db: Session, character: Character, seed: int | None = N
     return a.id
 
 
-def character_master(db: Session, character: Character, seed: int | None = None, on_tick=None) -> int:
+def approved_face(db: Session, character: Character) -> Asset | None:
+    """The newest face of this character that you approved (made again later, it keeps this face)."""
+    rows = (db.query(Asset).filter(Asset.project_id == character.project_id, Asset.kind == "master")
+            .order_by(Asset.id.desc()).all())
+    for a in rows:
+        m = a.meta or {}
+        if m.get("character_id") == character.id and m.get("approved") and not is_placeholder(db, a.id):
+            return a
+    if character.approved and character.master_asset_id and not is_placeholder(db, character.master_asset_id):
+        return db.get(Asset, character.master_asset_id)
+    return None
+
+
+def character_master(db: Session, character: Character, seed: int | None = None, on_tick=None,
+                     new_face: bool = False) -> int:
     project = character.project
     desc = re.sub(r"^Use (this|these) exact[^.]*[.]\s*", "", character.description.strip())
     sheet = sheet_text(character.name, character.sheet)
     if sheet:  # the locked sheet decides every detail; the pack's older one-line description could contradict it
         desc = character.name
-    base = younger_self(db, character)  # e.g. Yuto at 30 is made from Yuto at 18's face
+    own = None if new_face else approved_face(db, character)
+    base = None if own else younger_self(db, character)  # e.g. Yuto at 30 is made from Yuto at 18's face
     base_path = storage.abs_path(db.get(Asset, base.master_asset_id).path) if base else None
-    if base:
+    if own:  # keep the approved face: picture 1 is that face, only quality, look and details are redone
+        base_path = storage.abs_path(own.path)
+        desc = ("The exact same person as picture 1, same identity: keep his or her exact face shape, eyes, eye "
+                "colour, brows, nose, ears, lips, skin tone, skin marks, hair colour, hairstyle, hairline and "
+                f"glasses from picture 1; redraw cleanly in the style described. {character.name}")
+    elif base:
         desc = (f"The exact same person as picture 1, now {_age_gap(base, character)}: keep his or her exact face "
                 "shape, eyes, eye colour, brows, nose, ears, lips, skin marks, hair colour, hairline and glasses "
                 f"from picture 1, only the age, build, grooming and clothes change as described. {character.name}")
@@ -982,19 +1004,22 @@ def character_master(db: Session, character: Character, seed: int | None = None,
     tries = []  # several versions, the best is kept and the others stay under "Edit" to pick from
     for t in range(takes):
         _step(on_tick, f"Version {t + 1} of {takes}")
-        rel, sd, qc = _best_of(db, lambda sd: generate_image(db, project, prompt, [base_path] if base else [],
+        rel, sd, qc = _best_of(db, lambda sd: generate_image(db, project, prompt, [base_path] if base_path else [],
                                                              f"projects/{project.id}/characters",
                                                              sd, f"{character.name} master {t + 1}/{takes}", on_tick,
-                                                             ref_labels=[base.name] if base else None,
+                                                             ref_labels=[character.name if own else base.name]
+                                                             if base_path else None,
                                                              avoid=extra_negative([character]), best=True),
-                               lambda path: check_image(path, [base_path] if base else None, hide_face=hidden),
+                               lambda path: check_image(path, [base_path] if base_path else None,
+                                                        hide_face=hidden),
                                seed + t * 7919, 1)
         tries.append((rel, sd, qc, _master_score(storage.abs_path(rel), qc, hidden)))
     tries.sort(key=lambda x: x[3])  # best last, so it is also the newest
     for rel, sd, qc, score in tries:
         a = Asset(project_id=project.id, kind="master", path=rel,
                   meta={"prompt": prompt, "character_id": character.id, "backend": runtime_value(db, "gen_backend"),
-                        "seed": sd, "take_score": round(score, 3), **({"quality": qc} if qc else {})})
+                        "seed": sd, "take_score": round(score, 3), **({"quality": qc} if qc else {}),
+                        **({"kept_face_of": own.id} if own else {})})
         db.add(a)
         db.flush()
     best = a
@@ -1013,19 +1038,32 @@ def character_master(db: Session, character: Character, seed: int | None = None,
     return best.id
 
 
+PLATE_NEGATIVE = ("people, person, man, woman, girl, boy, child, crowd, character, figure, face, portrait, "
+                  "silhouette, passenger, pedestrian, mannequin, statue of a person, reflection of a person, "
+                  "hands, body")
+
+
+def check_plate(path: Path):
+    """A place picture must be empty: any visible face means it is made again."""
+    qc = check_image(path)
+    if qc.ok and face_features(path):
+        qc.fail("a person is in the place picture", 1.0)
+    return qc
+
+
 def location_plate(db: Session, loc, seed: int | None = None, on_tick=None) -> int:
     """The empty place (no people), made once and used as the background reference for its shots."""
     project = loc.project
-    prompt = compose_image_prompt(
-        project,
-        f"Background plate of {loc.name}: {loc.description}. Completely empty, no people, wide establishing "
-        "shot at eye level, everything sharp and clearly visible",
-    )
+    look = get_look(project)
+    # Only the look's place words: the character words (faces, jewellery, embroidered clothes) pulled a person in
+    prompt = (f"Empty background plate of {loc.name}: {loc.description}. Completely deserted, nobody there, "
+              "no people, no person, no figure, no face, no silhouette, wide establishing shot at eye level, "
+              f"everything sharp and clearly visible, {look.get('plate', look['image'])}")
     seed = seed if seed is not None else random.randint(1, 2**30)
     rel, seed, qc = _best_of(db, lambda sd: generate_image(db, project, prompt, [], f"projects/{project.id}/locations",
                                                            sd, f"{loc.name} plate", on_tick, best=True,
-                                                           avoid="people, person, man, woman, crowd, character"),
-                             check_image, seed, 1)
+                                                           avoid=PLATE_NEGATIVE),
+                             check_plate, seed, 2)
     a = Asset(project_id=project.id, kind="location", path=rel,
               meta={"prompt": prompt, "location_id": loc.id, "seed": seed,
                     "backend": runtime_value(db, "gen_backend"), **({"quality": qc} if qc else {})})

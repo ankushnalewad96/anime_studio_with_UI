@@ -29,28 +29,12 @@ LOOKS: dict[str, dict[str, str]] = {
             "smooth cinematic camera movement, sharp detailed frames"
         ),
         "video_negative": "pixar style, cartoon, chibi, big head, oversized eyes, plastic skin",
-    },
-    "soft3d": {
-        "name": "Soft clean 3D (youthful, gentle, bright)",
-        "image": (
-            "high-quality soft 3D animated film still, clean youthful attractive characters with gentle refined "
-            "features, natural-sized eyes with detailed irises, smooth clear skin with subtle texture, soft "
-            "neat hair with fine strands, clean simple fabric with visible weave, soft diffused studio-like "
-            "lighting, bright clean colours, gentle shadows, ideal natural human proportions, crisp sharp "
-            "details, masterpiece, 16:9"
+        # For empty places (location pictures): the same render quality, without any words about people
+        "plate": (
+            "breathtaking ultra-detailed 3D CG environment still from a premium Chinese 3D donghua drama, "
+            "realistic materials and textures, soft dreamy cinematic lighting with gentle glow, rim light, "
+            "light atmospheric haze, rich cool cinematic color grading, deep focus, empty set, masterpiece, 16:9"
         ),
-        "negative": (
-            "chibi, big head, oversized eyes, toddler proportions, exaggerated caricature, 2D, anime lineart, "
-            "sketch, photo of a real person, harsh contrast, heavy bloom, haze, grungy, gritty, aged skin, "
-            "wrinkles on young faces, stubble on young faces, random moles, bodybuilder, overly muscular, "
-            "asymmetrical face, cracked glasses, lowres, blurry, jpeg artifacts, deformed hands, extra fingers, "
-            "extra limbs, text, subtitles, watermark, logo"
-        ),
-        "video": (
-            "soft clean 3D animated film, consistent faces and outfits, fluid expressive character animation, "
-            "lively clearly visible motion, soft lighting, smooth camera movement, sharp detailed frames"
-        ),
-        "video_negative": "chibi, big head, oversized eyes, harsh flicker, deformed face",
     },
 }
 
@@ -60,8 +44,18 @@ _PACK_STYLE = re.compile(r",?\s*(full 3D CGI animation render|3D CGI animation|C
 _CARTOON_WORDS = re.compile(r",?\s*(smooth stylized 3D skin|stylized 3D animation|stylized)\b", re.IGNORECASE)
 
 
+DEFAULT_LOOK = "donghua"
+# Looks that were removed (the "Soft clean 3D" look made toy-like, Pixar-style people) fall back to the default
+RETIRED_LOOKS = {"soft3d"}
+
+
+def look_key(project) -> str:
+    key = (getattr(project, "look", "") or "").strip()
+    return DEFAULT_LOOK if not key or key in RETIRED_LOOKS or key not in LOOKS else key
+
+
 def get_look(project) -> dict[str, str] | None:
-    return LOOKS.get((getattr(project, "look", "") or "").strip())
+    return LOOKS[look_key(project)]
 
 
 def strip_pack_style(text: str) -> str:

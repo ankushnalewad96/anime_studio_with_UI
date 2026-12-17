@@ -2,6 +2,7 @@
 from sqlalchemy.orm import Session
 
 from . import storage
+from .pipeline.looks import look_key
 from .models import Asset, Character, Episode, Job, Line, Project, Short, Shot, Speaker
 
 
@@ -48,7 +49,11 @@ def _asset_url(db: Session, aid: int | None) -> str | None:
 
 
 def character(db: Session, c: Character) -> dict:
-    return {"id": c.id, "key": c.key, "name": c.name, "description": c.description, "aliases": c.aliases or [],
+    from .pipeline.generate import approved_face
+
+    kept = approved_face(db, c)
+    return {"has_approved_face": kept is not None, "approved_face_url": storage.url(kept.path) if kept else None,
+            "id": c.id, "key": c.key, "name": c.name, "description": c.description, "aliases": c.aliases or [],
             "master_asset_id": c.master_asset_id, "master_url": _asset_url(db, c.master_asset_id),
             "master_placeholder": is_placeholder(db, c.master_asset_id), "approved": bool(c.approved),
             "sheet": c.sheet or {}, "turnaround_url": _sheet_url(db, c.turnaround_asset_id, c.master_asset_id),
@@ -64,7 +69,7 @@ def speaker(s: Speaker) -> dict:
 
 
 def project(db: Session, p: Project, full: bool = True) -> dict:
-    d = {"id": p.id, "name": p.name, "style_suffix": p.style_suffix, "video_style": p.video_style, "look": p.look or "",
+    d = {"id": p.id, "name": p.name, "style_suffix": p.style_suffix, "video_style": p.video_style, "look": look_key(p),
          "languages": p.languages or []}
     if full:
         d["characters"] = [character(db, c) for c in p.characters]

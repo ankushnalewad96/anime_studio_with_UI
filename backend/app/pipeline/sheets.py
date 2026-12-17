@@ -42,7 +42,12 @@ def identity_text(sheet: dict | None) -> str:
         v = _clean(sheet.get(k))
         if not v:
             continue
-        if k == "age":
+        if k == "ethnicity":
+            group = _ETHNIC_GROUP.get(v.lower())
+            v = f"{v} person with natural {v} facial features" + (f" ({group} features)" if group else "")
+        elif k == "marks" and re.search(r"mole|scar|freckle", v, re.I) and not re.search(r"^(flawless|no )", v, re.I):
+            v = f"{v} (always clearly visible on the face, even in wide shots)"
+        elif k == "age":
             v = f"{v} years old" + (f", youthful {v}-year-old face" if v.isdigit() and int(v) < 25 else "")
         elif k == "height_cm":
             v = f"{v} cm tall"
@@ -55,6 +60,8 @@ def identity_text(sheet: dict | None) -> str:
         parts.append(v)
     return ", ".join(parts)
 
+
+_ETHNIC_GROUP = {"japanese": "East Asian", "chinese": "East Asian", "korean": "East Asian"}
 
 _BODY = ("hair", "eye", "skin", "brow", "lip", "shadow", "beard")
 

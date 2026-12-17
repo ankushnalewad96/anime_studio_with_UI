@@ -11,10 +11,15 @@ allow a monetized YouTube channel.
 - **Cost:** about 3 to 4 minutes of GPU per face, once per character (about 5 cents).
 - **Setting:** "Versions of each face" (1 to 4) and "Touch-up".
 
+**Keeping a face:** once you approve a face, **Generate (same face)** always redraws that exact face (picture 1 is
+your approved face). Use **New face** only when you want a completely different person. Whatever you write in
+a character's sheet (for example "Indian" under Ethnicity) is followed exactly.
+
 ## 2. Locations
 - **What it does:** 12 fixed places (train, platform, dorm, campus gate, hall, lecture room, café, office,
   hallway, track, street, hospital). Each place gets one empty picture. Every shot in that place uses this
-  picture, so rooms look the same from shot to shot.
+  picture, so rooms look the same from shot to shot. Place pictures never contain people: if a face shows up,
+  the picture is made again by itself.
 - **Button:** Series page, **1b · Locations**, then **Make picture**. You can also add a place or edit one.
   The one-click button makes missing pictures by itself.
 - **Cost:** about 1 minute per place (12 minutes for all 12, about 15 cents, once).

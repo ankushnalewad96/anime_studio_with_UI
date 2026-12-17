@@ -1,0 +1,71 @@
+"""Making a character again keeps the face you approved; the retired toy-like look falls back to donghua."""
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from app.main import app
+from app.models import Project
+from app.pipeline import generate
+from app.pipeline.looks import LOOKS, get_look
+from app.pipeline.sheets import identity_text
+
+PACK = Path(__file__).resolve().parents[2] / "episodes" / "ep01" / "production_pack.md"
+
+
+def test_soft3d_is_gone_and_donghua_is_default():
+    assert "soft3d" not in LOOKS
+    assert get_look(Project(name="x", look="soft3d")) is LOOKS["donghua"]
+    assert get_look(Project(name="x", look="")) is LOOKS["donghua"]
+    assert "pixar" in LOOKS["donghua"]["negative"] and "toy" in LOOKS["donghua"]["negative"]
+
+
+def test_ethnicity_is_spelled_out():
+    t = identity_text({"ethnicity": "Japanese", "age": "18"})
+    assert "Japanese person with natural Japanese facial features (East Asian features)" in t
+
+
+def test_generate_again_keeps_the_approved_face(monkeypatch):
+    monkeypatch.setattr(generate, "is_placeholder", lambda db, aid: False)
+    with TestClient(app) as c:
+        p = c.post("/api/projects", json={"name": "Keep"}).json()
+        assert p["look"] == "donghua"
+        c.post(f"/api/projects/{p['id']}/import", files={"file": ("p.md", PACK.read_bytes())})
+        y18 = next(ch for ch in c.get(f"/api/projects/{p['id']}").json()["characters"] if ch["key"] == "Y18")
+        c.post(f"/api/characters/{y18['id']}/generate-master")
+        first = c.get(f"/api/projects/{p['id']}").json()
+        y18 = next(ch for ch in first["characters"] if ch["key"] == "Y18")
+        approved_id = y18["master_asset_id"]
+        assert not y18["has_approved_face"]
+        c.patch(f"/api/characters/{y18['id']}", json={"approved": True})
+        # Making it again uses the approved face as picture 1
+        c.post(f"/api/characters/{y18['id']}/generate-master")
+        masters = c.get(f"/api/characters/{y18['id']}/masters").json()
+        assert masters[0]["meta"].get("kept_face_of") == approved_id
+        assert "exact same person as picture 1" in masters[0]["meta"]["prompt"]
+        ch = next(x for x in c.get(f"/api/projects/{p['id']}").json()["characters"] if x["key"] == "Y18")
+        assert ch["has_approved_face"] and ch["approved_face_url"]
+        # "New face" ignores it
+        c.post(f"/api/characters/{y18['id']}/generate-master", json={"new_face": True})
+        assert "kept_face_of" not in c.get(f"/api/characters/{y18['id']}/masters").json()[0]["meta"]
+
+
+def test_place_pictures_have_no_people(monkeypatch):
+    from app.pipeline import quality
+
+    with TestClient(app) as c:
+        p = c.post("/api/projects", json={"name": "Plates"}).json()
+        c.post(f"/api/projects/{p['id']}/import", files={"file": ("p.md", PACK.read_bytes())})
+        loc = c.get(f"/api/projects/{p['id']}").json()["locations"][0]
+        c.post(f"/api/locations/{loc['id']}/plate")
+        a = [x for x in c.get(f"/api/projects/{p['id']}").json()["locations"] if x["id"] == loc["id"]][0]
+        assert a["plate_url"]
+    from app.db import SessionLocal
+    from app.models import Asset
+
+    with SessionLocal() as db:
+        prompt = db.query(Asset).filter(Asset.kind == "location").order_by(Asset.id.desc()).first().meta["prompt"]
+    assert "no people" in prompt and "jewel" not in prompt and "faces" not in prompt
+    # A plate with a face in it fails the check, so it is made again
+    monkeypatch.setattr(generate, "face_features", lambda path: [object()])
+    monkeypatch.setattr(generate, "check_image", lambda path: quality.Check())
+    assert generate.check_plate(Path("x.png")).problems == ["a person is in the place picture"]

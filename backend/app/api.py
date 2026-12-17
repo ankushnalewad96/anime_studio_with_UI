@@ -506,6 +506,11 @@ def update_character(cid: int, body: CharacterIn, db: Session = Depends(get_db))
     for k, v in body.model_dump(exclude_none=True).items():
         if k in ("sheet", "description") and v != getattr(c, k):
             c.approved = False  # the look changed: check the face again
+        if k == "approved" and v and c.master_asset_id:
+            # Remember this face: making the character again later keeps this exact face
+            a = db.get(Asset, c.master_asset_id)
+            if a:
+                a.meta = {**(a.meta or {}), "approved": True}
         setattr(c, k, v.upper() if k == "key" else v)
     db.commit()
     return ser.character(db, c)
@@ -553,13 +558,14 @@ def pick_master(cid: int, body: PickIn, db: Session = Depends(get_db)):
 class SeedIn(BaseModel):
     seed: int | None = None
     count: int | None = None
+    new_face: bool = False  # True: invent a brand-new face instead of keeping the approved one
 
 
 @router.post("/characters/{cid}/generate-master")
 def generate_master(cid: int, body: SeedIn | None = None, db: Session = Depends(get_db)):
     c = _get(db, Character, cid)
-    j = create_job(db, "character_master", {"character_id": c.id, "seed": body.seed if body else None},
-                   project_id=c.project_id)
+    j = create_job(db, "character_master", {"character_id": c.id, "seed": body.seed if body else None,
+                                            "new_face": bool(body and body.new_face)}, project_id=c.project_id)
     return ser.job(j)
 
 

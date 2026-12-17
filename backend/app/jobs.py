@@ -182,7 +182,8 @@ def _character_master(db, job, progress, tick):
 
     ch = db.get(Character, job.params["character_id"])
     progress(0.05, f"Making a master picture for {ch.name}")
-    return {"asset_id": character_master(db, ch, job.params.get("seed"), on_tick=tick)}
+    return {"asset_id": character_master(db, ch, job.params.get("seed"), on_tick=tick,
+                                                  new_face=bool(job.params.get("new_face")))}
 
 
 def _train_face(db, job, progress, tick):

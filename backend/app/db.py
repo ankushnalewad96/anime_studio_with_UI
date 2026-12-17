@@ -90,3 +90,5 @@ def _add_missing_columns() -> None:
                 if name not in have:
                     if_not = "IF NOT EXISTS " if engine.dialect.name == "postgresql" else ""
                     conn.execute(text(f'ALTER TABLE {table} ADD COLUMN {if_not}"{name}" {ddl}'))
+        if insp.has_table("projects"):  # the retired "Soft clean 3D" look (and no look) become the donghua look
+            conn.execute(text("UPDATE projects SET look = 'donghua' WHERE look IS NULL OR look IN ('', 'soft3d')"))

@@ -257,13 +257,20 @@ function CharacterCard({ c, reload, notify, jobs }: { c: Character; reload: () =
         {c.face_model === "ready" && <span className="chip ok" title={`Trained face ${c.face_model_file}, saved on this PC and uploaded to new pods by itself`}>trained face</span>}
         {c.face_model === "training" && <span className="chip">training face…</span>}
         {c.face_model === "failed" && <span className="chip test">face training failed</span>}</h3>
+      {c.approved_face_url && c.approved_face_url !== c.master_url &&
+        <div className="muted row gap"><img src={c.approved_face_url} alt="approved face" style={{ height: 48, borderRadius: 4 }} />
+          Generate keeps this approved face</div>}
       <div className="row gap wrap">
         {c.master_url && !c.master_placeholder && !c.approved && !busy &&
           <button className="primary" onClick={() => api.patch(`/characters/${c.id}`, { approved: true }).then(reload).catch(notify)}>✓ Approve face</button>}
         <button onClick={() => fileRef.current?.click()}>Upload</button>
-        <button disabled={busy} onClick={() => api.post(`/characters/${c.id}/generate-master`).then(jobs.refresh).catch(notify)}>
-          {busy ? "Generating…" : "Generate"}
+        <button disabled={busy} title={c.has_approved_face ? "Makes this character again with the SAME approved face (better quality, new details)" : "Makes this character's face"}
+          onClick={() => api.post(`/characters/${c.id}/generate-master`).then(jobs.refresh).catch(notify)}>
+          {busy ? "Generating…" : c.has_approved_face ? "Generate (same face)" : "Generate"}
         </button>
+        {c.has_approved_face && <button disabled={busy} className="ghost" title="Invents a completely new face (the approved one is ignored)"
+          onClick={() => confirm(`Make a completely NEW face for ${c.name}? The approved face will not be used.`) &&
+            api.post(`/characters/${c.id}/generate-master`, { new_face: true }).then(jobs.refresh).catch(notify)}>New face</button>}
         {c.master_url && <button disabled={busySheet} title="Front, side and back views plus a face close-up, to check every detail"
           onClick={() => api.post(`/characters/${c.id}/turnaround`).then(jobs.refresh).catch(notify)}>
           {busySheet ? "Making views…" : "Front/side/back views"}</button>}
@@ -469,11 +476,11 @@ function StyleEditor({ p, reload, notify }: { p: Project; reload: () => void; no
     <div className="stack">
       <label>Look</label>
       <select value={look} onChange={(e) => { setLook(e.target.value); saveStyle(e.target.value); }}>
-        <option value="">Style words from the production pack, as written</option>
         {looks.map((l) => <option key={l.key} value={l.key}>{l.name}</option>)}
       </select>
-      {look && <div className="muted">The look replaces the pack's style words and the two boxes below. After changing it,
-        make new master pictures for your characters, then remake the shots with "replace old pictures" ticked.</div>}
+      <div className="muted">The look replaces the pack's style words and the two boxes below. After changing it, press
+        Generate on each character: an approved face is kept and only redrawn in the new look. Then remake the shots with
+        "replace old pictures" ticked.</div>
       <label>Picture style (added to the end of every picture prompt)</label>
       <textarea rows={3} value={style} onChange={(e) => setStyle(e.target.value)} />
       <label>Motion style (added to every clip prompt)</label>
