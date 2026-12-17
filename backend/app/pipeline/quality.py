@@ -113,6 +113,38 @@ def face_features(path: Path) -> list[np.ndarray]:
     return [rec.feature(rec.alignCrop(img, f)).flatten() for f in faces[:6]]
 
 
+def face_boxes(path: Path) -> list[tuple[float, float, float, float]]:
+    """(x, y, w, h) of every face found, in the picture's own pixels, biggest first."""
+    models = _face_models()
+    if models is None:
+        return []
+    import cv2
+
+    det = models[0]
+    img = cv2.imread(str(path))
+    if img is None:
+        return []
+    h, w = img.shape[:2]
+    scale = min(1.0, 1280 / max(h, w))
+    if scale < 1.0:
+        img = cv2.resize(img, (round(w * scale), round(h * scale)))
+    det.setInputSize((img.shape[1], img.shape[0]))
+    _, faces = det.detect(img)
+    if faces is None:
+        return []
+    out = [(float(f[0]) / scale, float(f[1]) / scale, float(f[2]) / scale, float(f[3]) / scale) for f in faces]
+    return sorted(out, key=lambda b: -(b[2] * b[3]))
+
+
+# A real adult is about 7 to 8 heads tall, so the face box is about 1/10 of the body's height.
+# Cartoon / chibi / toy figures have big heads (face 1/6 of the height or more).
+BIG_HEAD = 0.13  # measured: realistic Yuto 0.10, toy-like 0.14, chibi 0.22
+
+
+def face_to_body(face_h: float, body_h: float) -> float:
+    return face_h / body_h if body_h > 0 else 0.0
+
+
 def face_similarity(path: Path, master: Path) -> float | None:
     """How much the main face in `path` looks like the face in `master` (None = no face to compare)."""
     models = _face_models()

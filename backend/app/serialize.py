@@ -49,10 +49,12 @@ def _asset_url(db: Session, aid: int | None) -> str | None:
 
 
 def character(db: Session, c: Character) -> dict:
-    from .pipeline.generate import approved_face
+    from .pipeline.generate import approved_face, is_toy_picture
 
     kept = approved_face(db, c)
+    cur = db.get(Asset, c.master_asset_id) if c.master_asset_id else None
     return {"has_approved_face": kept is not None, "approved_face_url": storage.url(kept.path) if kept else None,
+            "master_toy": is_toy_picture(cur),
             "id": c.id, "key": c.key, "name": c.name, "description": c.description, "aliases": c.aliases or [],
             "master_asset_id": c.master_asset_id, "master_url": _asset_url(db, c.master_asset_id),
             "master_placeholder": is_placeholder(db, c.master_asset_id), "approved": bool(c.approved),

@@ -80,3 +80,12 @@ def test_old_place_pictures_are_remade(monkeypatch):
         monkeypatch.setattr(generate, "is_placeholder", lambda db, aid: False)
         assert c.post(f"/api/projects/{p['id']}/plates").json() == []  # all new: nothing to do
         assert len(c.post(f"/api/projects/{p['id']}/plates?redo=true").json()) == n
+
+
+def test_toy_pictures_are_never_a_face_reference():
+    from app.models import Asset
+    from app.pipeline.quality import BIG_HEAD, face_to_body
+
+    assert generate.is_toy_picture(Asset(path="x", meta={"prompt": "Yuto, high-quality soft 3D animated film still"}))
+    assert not generate.is_toy_picture(Asset(path="x", meta={"prompt": "Yuto, premium Chinese 3D donghua drama"}))
+    assert face_to_body(150, 1000) > BIG_HEAD > face_to_body(100, 1000)  # chibi head fails, real adult passes

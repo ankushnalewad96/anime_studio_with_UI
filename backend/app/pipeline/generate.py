@@ -963,10 +963,12 @@ def approved_face(db: Session, character: Character) -> Asset | None:
             .order_by(Asset.id.desc()).all())
     for a in rows:
         m = a.meta or {}
-        if m.get("character_id") == character.id and m.get("approved") and not is_placeholder(db, a.id):
+        if m.get("character_id") == character.id and m.get("approved") and not is_placeholder(db, a.id) \
+                and not is_toy_picture(a):
             return a
     if character.approved and character.master_asset_id and not is_placeholder(db, character.master_asset_id):
-        return db.get(Asset, character.master_asset_id)
+        cur = db.get(Asset, character.master_asset_id)
+        return None if is_toy_picture(cur) else cur
     return None
 
 
@@ -984,7 +986,9 @@ def character_master(db: Session, character: Character, seed: int | None = None,
         base_path = storage.abs_path(own.path)
         desc = ("The exact same person as picture 1, same identity: keep his or her exact face shape, eyes, eye "
                 "colour, brows, nose, ears, lips, skin tone, skin marks, hair colour, hairstyle, hairline and "
-                f"glasses from picture 1; redraw cleanly in the style described. {character.name}")
+                f"glasses from picture 1; redraw in the style described with realistic adult human proportions "
+                "(about 7.5 heads tall, natural-sized head and eyes), never cartoon or chibi proportions. "
+                f"{character.name}")
     elif base:
         desc = (f"The exact same person as picture 1, now {_age_gap(base, character)}: keep his or her exact face "
                 "shape, eyes, eye colour, brows, nose, ears, lips, skin marks, hair colour, hairline and glasses "
@@ -1010,8 +1014,8 @@ def character_master(db: Session, character: Character, seed: int | None = None,
                                                              ref_labels=[character.name if own else base.name]
                                                              if base_path else None,
                                                              avoid=extra_negative([character]), best=True),
-                               lambda path: check_image(path, [base_path] if base_path else None,
-                                                        hide_face=hidden),
+                               lambda path: _real_proportions(check_image(path, [base_path] if base_path else None,
+                                                                          hide_face=hidden), path),
                                seed + t * 7919, 1)
         tries.append((rel, sd, qc, _master_score(storage.abs_path(rel), qc, hidden)))
     tries.sort(key=lambda x: x[3])  # best last, so it is also the newest
@@ -1090,7 +1094,8 @@ def younger_self(db: Session, character: Character) -> Character | None:
         return None
     other = db.query(Character).filter(Character.project_id == character.project_id,
                                        Character.key == key).first()
-    if not other or not other.master_asset_id or is_placeholder(db, other.master_asset_id):
+    if not other or not other.master_asset_id or is_placeholder(db, other.master_asset_id) \
+            or is_toy_picture(db.get(Asset, other.master_asset_id)):
         return None
     return other
 
@@ -1100,6 +1105,34 @@ def _age_gap(base: Character, character: Character) -> str:
     if a.isdigit() and b.isdigit() and int(b) > int(a):
         return f"{int(b) - int(a)} years older, aged {b}"
     return f"aged {b}" if b else "at a different age"
+
+
+def _real_proportions(qc, path: Path):
+    """Fail a full-body character picture with a cartoon big head (chibi, toy, Pixar-like proportions)."""
+    if not qc.ok:
+        return qc
+    try:
+        from .quality import BIG_HEAD, face_boxes, face_to_body
+
+        faces = face_boxes(path)
+        box = subject_box(path)
+        if faces and box:
+            ratio = face_to_body(faces[0][3], box[3] - box[1])
+            qc.details["head_ratio"] = ratio
+            if ratio > BIG_HEAD:
+                qc.fail("cartoon big head: the body must have real adult proportions", 1.0)
+    except Exception:  # noqa: BLE001
+        pass
+    return qc
+
+
+# Words that only the retired toy-like looks put into a prompt: such a picture is never used as a face reference
+TOY_MARKERS = ("soft 3D animated film", "smooth stylized 3D skin", "Unreal Engine look", "pixar", "chibi")
+
+
+def is_toy_picture(a: Asset | None) -> bool:
+    prompt = ((a.meta or {}).get("prompt") or "") if a else ""
+    return any(m.lower() in prompt.lower() for m in TOY_MARKERS)
 
 
 def _master_score(path: Path, qc: dict, hidden: bool) -> float:

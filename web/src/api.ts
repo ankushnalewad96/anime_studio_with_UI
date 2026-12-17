@@ -4,7 +4,7 @@ export type Character = {
   id: number; key: string; name: string; description: string; aliases: string[];
   master_asset_id: number | null; master_url: string | null; master_placeholder?: boolean; approved?: boolean;
   sheet?: Record<string, string>; turnaround_url?: string | null; expressions_url?: string | null; face_model?: string; face_model_file?: string;
-  has_approved_face?: boolean; approved_face_url?: string | null;
+  has_approved_face?: boolean; approved_face_url?: string | null; master_toy?: boolean;
 };
 export type VoiceChoice = { engine: string; speaker: string; gender: string };
 export type Speaker = {

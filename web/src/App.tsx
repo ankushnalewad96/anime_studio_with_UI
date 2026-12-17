@@ -257,6 +257,7 @@ function CharacterCard({ c, reload, notify, jobs }: { c: Character; reload: () =
       <div className="thumb">{c.master_url ? <img src={c.master_url} alt={c.name} /> : <div className="empty">No master picture</div>}</div>
       <h3>{c.name} <span className="chip">{c.key}</span>
         {c.master_placeholder && <span className="chip test" title="Made in Test mode. Click Generate (GPU mode) or Upload to replace it.">test picture</span>}
+        {c.master_toy && <span className="chip test" title="Made with the old cartoon look. It is never used as a face reference. Pick a realistic picture under Edit details, or press Generate.">old cartoon look</span>}
         {c.master_url && !c.master_placeholder && (c.approved
           ? <span className="chip ok" title="This face is used in every shot">✓ approved</span>
           : <span className="chip test" title="The one-click episode waits until you approve this face">needs your OK</span>)}
