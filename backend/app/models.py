@@ -51,6 +51,7 @@ class Character(Base):
     # Every visible detail (face, nose, ears, height, build, outfits...), see pipeline/sheets.py
     sheet: Mapped[dict] = mapped_column(JSON, default=dict)
     turnaround_asset_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # front/side/back sheet picture
+    expressions_asset_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # expression sheet picture
     # Trained face (LoRA): file name on the pod, backup copy on this PC, "" / training / ready / failed
     lora_file: Mapped[str] = mapped_column(String(200), default="")
     lora_local: Mapped[str] = mapped_column(Text, default="")

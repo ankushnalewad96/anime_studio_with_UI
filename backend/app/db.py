@@ -66,7 +66,7 @@ def init_db() -> None:
 _NEW_COLUMNS = {
     "shots": {"action": "BOOLEAN", "end_prompt": "TEXT DEFAULT ''"},
     "projects": {"languages": "JSON", "look": "VARCHAR(30) DEFAULT ''"},
-    "characters": {"approved": "BOOLEAN DEFAULT FALSE", "sheet": "JSON", "turnaround_asset_id": "INTEGER",
+    "characters": {"approved": "BOOLEAN DEFAULT FALSE", "sheet": "JSON", "turnaround_asset_id": "INTEGER", "expressions_asset_id": "INTEGER",
                    "lora_file": "VARCHAR(200) DEFAULT ''", "lora_local": "TEXT DEFAULT ''",
                    "lora_status": "VARCHAR(20) DEFAULT ''"},
     "speakers": {"gender": "VARCHAR(10) DEFAULT ''", "voices": "JSON"},

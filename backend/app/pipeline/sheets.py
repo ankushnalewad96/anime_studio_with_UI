@@ -2,6 +2,8 @@
 picture, every clip and the face training, so the character looks the same in every frame."""
 from __future__ import annotations
 
+import re
+
 # (key, label, hint) in the order they are written into prompts
 FIELDS: list[tuple[str, str, str]] = [
     ("age", "Age", "18"),
@@ -20,6 +22,7 @@ FIELDS: list[tuple[str, str, str]] = [
     ("facial_hair", "Facial hair", "clean-shaven"),
     ("marks", "Marks (moles, scars)", "small mole under the left eye"),
     ("accessories", "Always wears", "thin round wire-frame glasses, silver watch on the left wrist"),
+    ("colors", "Colour chart (fixed colours)", "hair: near-black brown #1c1612; eyes: dark grey #4a4f55; overshirt: beige #d8c7a6"),
     ("outfit", "Main outfit (colours and materials)", "beige cotton overshirt over a white T-shirt, black jeans"),
     ("other_outfits", "Other outfits (one per line: name: description)", "sleep: plain white T-shirt"),
 ]
@@ -43,8 +46,26 @@ def identity_text(sheet: dict | None) -> str:
             v = f"{v} years old"
         elif k == "height_cm":
             v = f"{v} cm tall"
+        elif k == "colors":  # picture models follow colour names; the #codes are for people
+            body, worn = _split_colors(v)
+            v = (f"exact fixed colours ({body})" if body else "") + \
+                (f"{', ' if body else ''}main outfit colours when worn ({worn})" if worn else "")
+            if not v:
+                continue
         parts.append(v)
     return ", ".join(parts)
+
+
+_BODY = ("hair", "eye", "skin", "brow", "lip", "shadow", "beard")
+
+
+def _split_colors(v: str) -> tuple[str, str]:
+    body, worn = [], []
+    for part in v.split(";"):
+        part = re.sub(r"\s*#[0-9a-fA-F]{6}", "", part).strip()
+        if part:
+            (body if any(w in part.split(":")[0].lower() for w in _BODY) else worn).append(part)
+    return ", ".join(body), ", ".join(worn)
 
 
 def outfits(sheet: dict | None) -> dict[str, str]:
@@ -79,6 +100,7 @@ def shot_details(chars) -> str:
 # Suggested sheets for the characters of "My Second First Year" (keys from the production pack)
 SUGGESTED: dict[str, dict[str, str]] = {
     "Y18": {
+        "colors": "hair: near-black brown #1c1612; eyes: dark grey #4a4f55; skin: warm fair #e8c4a8; overshirt: beige #d8c7a6; T-shirt: white #f4f4f2; jeans: black #1d1d20; bag: olive #5b5f3a; watch: silver",
         "age": "18", "ethnicity": "Japanese", "height_cm": "176",
         "build": "slim and slightly hunched, narrow shoulders, light lean muscle, long legs",
         "skin": "fair warm skin with subtle natural texture",
@@ -98,6 +120,7 @@ SUGGESTED: dict[str, dict[str, str]] = {
         "other_outfits": "sleep: plain white T-shirt and grey sweatpants",
     },
     "Y30": {
+        "colors": "hair: near-black brown #1c1612; eyes: dark grey #4a4f55; skin: dull fair #dcbba0; shirt: white #eeeeea; tie: grey #6b6e73; suit: dark grey #3a3d42; watch: silver",
         "age": "30", "ethnicity": "Japanese", "height_cm": "176",
         "build": "softer heavier build, rounded shoulders, slight belly, no visible muscle",
         "skin": "fair skin, tired and dull, dark circles under the eyes",
@@ -116,6 +139,7 @@ SUGGESTED: dict[str, dict[str, str]] = {
         "other_outfits": "",
     },
     "AYANE": {
+        "colors": "hair: glossy black #0e0d12; eyes: violet #7b5cc4; skin: porcelain #f3dccd; blouse: white #f7f5f2; skirt: navy #1f2a4a; choker: black velvet; earring: pearl white",
         "age": "18", "ethnicity": "Japanese", "height_cm": "165",
         "build": "slender and graceful, long neck, straight posture, slim toned arms",
         "skin": "luminous porcelain skin with subtle texture",
@@ -134,6 +158,7 @@ SUGGESTED: dict[str, dict[str, str]] = {
         "other_outfits": "",
     },
     "MIO": {
+        "colors": "hair: auburn #9a4a2a; eyes: leaf green #4f9a3c; skin: light sun-kissed #eac2a0; cardigan: mustard #c99a2e; T-shirt: white; shorts: denim blue #5b7aa6; tights: black; sneakers: red #c4302b; hair clip: yellow #f2c230",
         "age": "18", "ethnicity": "Japanese", "height_cm": "155",
         "build": "petite and sporty, toned runner's legs, energetic posture",
         "skin": "light sun-kissed skin with a few faint freckles on the nose",
@@ -152,6 +177,7 @@ SUGGESTED: dict[str, dict[str, str]] = {
         "other_outfits": "",
     },
     "SHUN": {
+        "colors": "hair: dark brown #2b1e16; eyes: black #151515; skin: fair cool #ecd2c2; blazer: navy #1e2846; shirt: light blue #b8cde6; trousers: grey #6e7076; glasses: silver",
         "age": "19", "ethnicity": "Japanese", "height_cm": "184",
         "build": "tall and slim, straight shoulders, lean athletic muscle",
         "skin": "fair cool-toned skin",
@@ -173,6 +199,7 @@ SUGGESTED: dict[str, dict[str, str]] = {
 
 
 SUGGESTED["STRANGER"] = {
+        "colors": "coat: charcoal #2f3033; gloves: black #111111; trousers: black; shadow over the face: pure black",
     "age": "about 40", "height_cm": "190",
     "build": "tall and lean, broad straight shoulders, still upright posture",
     "face_shape": "face always hidden in deep shadow, only a sharp chin and a thin smile visible",

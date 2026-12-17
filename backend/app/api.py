@@ -304,6 +304,14 @@ def train_face(cid: int, db: Session = Depends(get_db)):
     return ser.job(create_job(db, "train_face", {"character_id": c.id, "redo": True}, project_id=c.project_id))
 
 
+@router.post("/characters/{cid}/expressions")
+def make_expressions(cid: int, db: Session = Depends(get_db)):
+    c = _get(db, Character, cid)
+    if not c.master_asset_id:
+        raise HTTPException(400, "Make or upload the master picture first")
+    return ser.job(create_job(db, "character_expressions", {"character_id": c.id}, project_id=c.project_id))
+
+
 @router.post("/characters/{cid}/turnaround")
 def make_turnaround(cid: int, db: Session = Depends(get_db)):
     c = _get(db, Character, cid)

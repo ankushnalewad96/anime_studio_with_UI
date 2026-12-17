@@ -195,6 +195,8 @@ function CharacterCard({ c, reload, notify, jobs }: { c: Character; reload: () =
         {c.master_url && <button disabled={busySheet} title="Front, side and back views plus a face close-up, to check every detail"
           onClick={() => api.post(`/characters/${c.id}/turnaround`).then(jobs.refresh).catch(notify)}>
           {busySheet ? "Making views…" : "Front/side/back views"}</button>}
+        {c.master_url && <button title="The same face in eight expressions (made by itself in the one-click episode)"
+          onClick={() => api.post(`/characters/${c.id}/expressions`).then(jobs.refresh).catch(notify)}>Expressions</button>}
         {c.approved && c.face_model !== "training" && <button title="Train this face once on the GPU pod (1 to 2 hours). Usually starts by itself."
           onClick={() => api.post(`/characters/${c.id}/train-face`).then(jobs.refresh).catch(notify)}>
           {c.face_model === "ready" ? "Train face again" : "Train face"}</button>}
@@ -202,6 +204,8 @@ function CharacterCard({ c, reload, notify, jobs }: { c: Character; reload: () =
       </div>
       {c.turnaround_url && <a href={c.turnaround_url} target="_blank" rel="noreferrer">
         <img className="turnaround" src={c.turnaround_url} alt={`${c.name} front, side and back`} /></a>}
+      {c.expressions_url && <a href={c.expressions_url} target="_blank" rel="noreferrer">
+        <img className="turnaround" src={c.expressions_url} alt={`${c.name} expressions`} /></a>}
       <input ref={fileRef} type="file" accept="image/*" hidden onChange={async (e) => {
         const f = e.target.files?.[0];
         if (f) { try { await api.upload(`/characters/${c.id}/master`, f); reload(); } catch (err) { notify(err); } }

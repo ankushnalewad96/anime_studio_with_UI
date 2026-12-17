@@ -439,7 +439,14 @@ def shot_images(db: Session, shot: Shot, count: int = 2, seed: int | None = None
             "Upload or generate it on the Characters page first."
         )
     refs = _master_paths(chars, db)
+    masters_only = list(refs)
     ref_labels = [c.name for c in chars if c.master_asset_id and db.get(Asset, c.master_asset_id)]
+    if len(chars) == 1 and chars[0].expressions_asset_id and len(refs) == 1:
+        # One character: also show the model their expression sheet (same face in every emotion)
+        ex = db.get(Asset, chars[0].expressions_asset_id)
+        if ex and (ex.meta or {}).get("from_master") == chars[0].master_asset_id:
+            refs.append(storage.abs_path(ex.path))
+            ref_labels.append(f"{chars[0].name}'s expression sheet")
     action = is_action(shot)
     extra = f", {IMAGE_ACTION}" if action else ""
     details = shot_details(chars)  # every character's locked face and body, in every picture
@@ -461,7 +468,7 @@ def shot_images(db: Session, shot: Shot, count: int = 2, seed: int | None = None
             db, lambda seed_: generate_image(db, project, p, refs, f"projects/{project.id}/ep{ep.number}/shots",
                                              seed_, f"Shot {shot.number} · {label}", on_tick, ref_labels=ref_labels,
                                              scene_ref=first if i > 0 else None, characters=chars),
-            lambda path: check_image(path, refs), sd, get_settings().picture_retries)
+            lambda path: check_image(path, masters_only), sd, get_settings().picture_retries)
         if i == 0:
             first = storage.abs_path(rel)
         a = Asset(project_id=project.id, kind="image", path=rel, shot_id=shot.id,
@@ -520,6 +527,42 @@ def shot_clip(db: Session, shot: Shot, seed: int | None = None, on_tick=None) ->
     db.add(a)
     db.flush()
     shot.video_asset_id = a.id
+    db.commit()
+    return a.id
+
+
+EXPRESSIONS = ("neutral", "happy smiling", "laughing", "sad with teary eyes", "angry", "surprised",
+               "embarrassed and blushing", "determined")
+
+
+def character_expressions(db: Session, character: Character, seed: int | None = None, on_tick=None) -> int:
+    """An expression sheet like a studio's: the same face in eight expressions, built from the master.
+    Used as an extra reference for shots with this character alone, so emotions never change the face."""
+    project = character.project
+    master = db.get(Asset, character.master_asset_id) if character.master_asset_id else None
+    if master is None:
+        raise UserFacingError(f"{character.name} has no master picture yet.")
+    sheet = sheet_text(character.name, character.sheet, with_outfit=False)
+    prompt = compose_image_prompt(
+        project,
+        "Character expression sheet of the exact same person as picture 1: a grid of eight head-and-shoulders "
+        "portraits, two rows of four, same face, hair, eyes, marks and accessories in every portrait, front view, "
+        f"expressions from left to right: {', '.join(EXPRESSIONS)}. Plain light grey background, even studio "
+        "lighting, no text, no labels",
+        f"Exact character details: {sheet}" if sheet else "",
+    )
+    seed = seed if seed is not None else random.randint(1, 2**30)
+    rel, seed, qc = _best_of(db, lambda sd: generate_image(db, project, prompt, [storage.abs_path(master.path)],
+                                                           f"projects/{project.id}/characters", sd,
+                                                           f"{character.name} expressions", on_tick,
+                                                           ref_labels=[character.name]),
+                             check_image, seed, get_settings().picture_retries)
+    a = Asset(project_id=project.id, kind="expressions", path=rel,
+              meta={"prompt": prompt, "character_id": character.id, "from_master": master.id, "seed": seed,
+                    "backend": runtime_value(db, "gen_backend"), **({"quality": qc} if qc else {})})
+    db.add(a)
+    db.flush()
+    character.expressions_asset_id = a.id
     db.commit()
     return a.id
 
