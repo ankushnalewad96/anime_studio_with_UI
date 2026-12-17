@@ -189,6 +189,65 @@ def flux2_klein_graph(prompt: str, ref_images: list[str], width: int, height: in
     return g, "save"
 
 
+# Music: ACE-Step 1.5 turbo (MIT licence) -- instrumental film-score tracks for each scene.
+ACE_STEP_FILE = ModelFile(
+    "checkpoints", "ace_step_1.5_turbo_aio.safetensors",
+    "https://huggingface.co/Comfy-Org/ace_step_1.5_ComfyUI_files/resolve/main/checkpoints/ace_step_1.5_turbo_aio.safetensors",
+    "CheckpointLoaderSimple", "ckpt_name", "9.3 GB")
+# Sound effects and room sound: Stable Audio Open 1.0 (Stability AI Community Licence: free for
+# commercial use while yearly revenue is under 1 million US dollars).
+SAO_FILES = [
+    ModelFile("checkpoints", "stable-audio-open-1.0.safetensors",
+              "https://huggingface.co/Comfy-Org/stable-audio-open-1.0_repackaged/resolve/main/stable-audio-open-1.0.safetensors",
+              "CheckpointLoaderSimple", "ckpt_name", "4.5 GB"),
+    ModelFile("text_encoders", "t5-base.safetensors",
+              "https://huggingface.co/ComfyUI-Wiki/t5-base/resolve/main/t5-base.safetensors",
+              "CLIPLoader", "clip_name", "0.85 GB"),
+]
+
+
+def ace_step_graph(tags: str, seconds: float, seed: int = 0, bpm: int = 90, keyscale: str = "C major",
+                   prefix: str = "anime_studio/music") -> tuple[dict, str]:
+    """ACE-Step 1.5 turbo, as in the official ComfyUI template, instrumental (no lyrics)."""
+    g = {
+        "ckpt": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": ACE_STEP_FILE.filename}},
+        "shift": {"class_type": "ModelSamplingAuraFlow", "inputs": {"model": ["ckpt", 0], "shift": 3}},
+        "enc": {"class_type": "TextEncodeAceStepAudio1.5", "inputs": {
+            "clip": ["ckpt", 1], "tags": tags, "lyrics": "[Instrumental]", "seed": seed, "bpm": bpm,
+            "duration": float(seconds), "timesignature": "4", "language": "en", "keyscale": keyscale,
+            "generate_audio_codes": True, "cfg_scale": 2.0, "temperature": 0.85, "top_p": 0.9, "top_k": 0,
+            "min_p": 0.0}},
+        "neg": {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["enc", 0]}},
+        "latent": {"class_type": "EmptyAceStep1.5LatentAudio", "inputs": {"seconds": float(seconds), "batch_size": 1}},
+        "ksampler": {"class_type": "KSampler", "inputs": {
+            "model": ["shift", 0], "positive": ["enc", 0], "negative": ["neg", 0], "latent_image": ["latent", 0],
+            "seed": seed, "steps": 8, "cfg": 1.0, "sampler_name": "euler", "scheduler": "simple", "denoise": 1.0}},
+        "decode": {"class_type": "VAEDecodeAudio", "inputs": {"samples": ["ksampler", 0], "vae": ["ckpt", 2]}},
+        "save": {"class_type": "SaveAudio", "inputs": {"audio": ["decode", 0], "filename_prefix": prefix}},
+    }
+    return g, "save"
+
+
+def stable_audio_graph(prompt: str, seconds: float, seed: int = 0, negative: str = "music, speech, voice",
+                       prefix: str = "anime_studio/sfx") -> tuple[dict, str]:
+    """Stable Audio Open 1.0, as in the official ComfyUI template (sound effects and room sound)."""
+    g = {
+        "ckpt": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": SAO_FILES[0].filename}},
+        "clip": {"class_type": "CLIPLoader", "inputs": {"clip_name": SAO_FILES[1].filename, "type": "stable_audio",
+                                                         "device": "default"}},
+        "pos": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["clip", 0], "text": prompt}},
+        "neg": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["clip", 0], "text": negative}},
+        "latent": {"class_type": "EmptyLatentAudio", "inputs": {"seconds": float(min(47.0, seconds)), "batch_size": 1}},
+        "ksampler": {"class_type": "KSampler", "inputs": {
+            "model": ["ckpt", 0], "positive": ["pos", 0], "negative": ["neg", 0], "latent_image": ["latent", 0],
+            "seed": seed, "steps": 50, "cfg": 4.98, "sampler_name": "dpmpp_3m_sde_gpu", "scheduler": "exponential",
+            "denoise": 1.0}},
+        "decode": {"class_type": "VAEDecodeAudio", "inputs": {"samples": ["ksampler", 0], "vae": ["ckpt", 2]}},
+        "save": {"class_type": "SaveAudio", "inputs": {"audio": ["decode", 0], "filename_prefix": prefix}},
+    }
+    return g, "save"
+
+
 def qwen_edit_graph(prompt: str, ref_images: list[str], width: int, height: int, steps: int = 20,
                     seed: int = 0, fast: bool = False, prefix: str = "anime_studio/img",
                     upscale_to: tuple[int, int] | None = None, negative: str = "",

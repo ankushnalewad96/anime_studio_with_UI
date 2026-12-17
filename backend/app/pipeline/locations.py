@@ -46,6 +46,22 @@ LIBRARY: dict[str, tuple[str, str, str]] = {
 }
 
 
+# The room sound of each place (made once with Stable Audio Open and looped quietly under its shots)
+AMBIENCE = {
+    "TRAIN": "inside a moving commuter train at night, steady low rumble, rails clacking rhythmically, faint air hiss",
+    "PLATFORM": "quiet train station platform at night, distant city hum, soft wind, faint electronic chime",
+    "DORM": "quiet small room in the morning, birds chirping outside a window, faint distant traffic",
+    "GATE": "university campus in spring, birdsong, soft breeze through trees, distant students chatting",
+    "AUDITORIUM": "large hall with an audience, low murmur of many people, soft rustling, room echo",
+    "LECTURE": "quiet lecture hall, pens scratching, soft murmur, chairs creaking",
+    "CAFE": "small cafe, gentle rain on a window, cups clinking softly, low chatter",
+    "OFFICE": "empty office at night, air conditioning hum, computer fans, distant traffic",
+    "HALLWAY": "university hallway, footsteps echoing, distant voices",
+    "TRACK": "outdoor running track at sunset, light wind, distant footsteps on the track, birds",
+    "STREET": "rainy city street at night, steady rain on asphalt, distant cars passing",
+    "HOSPITAL": "quiet hospital room, soft beeping heart monitor, air ventilation hum",
+}
+
 NONE = "-"  # a shot you set to "no fixed place"
 
 
@@ -76,10 +92,14 @@ def fill_locations(db, project) -> bool:
             key = s.location
             if key and key != NONE and key not in have and key in LIBRARY:
                 name, _, desc = LIBRARY[key]
-                loc = Location(key=key, name=name, description=desc)
+                loc = Location(key=key, name=name, description=desc, ambience=AMBIENCE.get(key, ""))
                 project.locations.append(loc)
                 have[key] = loc
                 changed = True
+    for loc in project.locations:  # room sound for places made before it existed
+        if not loc.ambience and loc.key in AMBIENCE:
+            loc.ambience = AMBIENCE[loc.key]
+            changed = True
     return changed
 
 

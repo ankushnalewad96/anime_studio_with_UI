@@ -71,6 +71,8 @@ class Location(Base):
     name: Mapped[str] = mapped_column(String(200))
     description: Mapped[str] = mapped_column(Text, default="")
     plate_asset_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    ambience: Mapped[str] = mapped_column(Text, default="")  # the room sound, e.g. "train rumble, rails clacking"
+    ambience_asset_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     project: Mapped[Project] = relationship(back_populates="locations")
 
@@ -96,6 +98,8 @@ class Episode(Base):
     number: Mapped[int] = mapped_column(Integer, default=1)
     title: Mapped[str] = mapped_column(String(300), default="")
     music_asset_id: Mapped[int | None] = mapped_column(ForeignKey("assets.id", ondelete="SET NULL"), nullable=True)
+    # Scene music: {"<scene number>": {"mood": "...", "asset_id": 12}}
+    music_plan: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
     project: Mapped[Project] = relationship(back_populates="episodes")

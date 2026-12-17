@@ -42,6 +42,15 @@ MODELS = {
         ("upscale_models", "RealESRGAN_x4plus.safetensors",
          "https://huggingface.co/Comfy-Org/Real-ESRGAN_repackaged/resolve/main/RealESRGAN_x4plus.safetensors"),
     ],
+    # Music (ACE-Step 1.5, MIT) and sound (Stable Audio Open 1.0). The app also asks the pod to fetch these itself.
+    "audio": [
+        ("checkpoints", "ace_step_1.5_turbo_aio.safetensors",
+         "https://huggingface.co/Comfy-Org/ace_step_1.5_ComfyUI_files/resolve/main/checkpoints/ace_step_1.5_turbo_aio.safetensors"),
+        ("checkpoints", "stable-audio-open-1.0.safetensors",
+         "https://huggingface.co/Comfy-Org/stable-audio-open-1.0_repackaged/resolve/main/stable-audio-open-1.0.safetensors"),
+        ("text_encoders", "t5-base.safetensors",
+         "https://huggingface.co/ComfyUI-Wiki/t5-base/resolve/main/t5-base.safetensors"),
+    ],
     "video": [
         ("diffusion_models", "wan2.2_ti2v_5B_fp16.safetensors",
          "https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/diffusion_models/wan2.2_ti2v_5B_fp16.safetensors"),
@@ -95,7 +104,7 @@ def main() -> None:
     if bad:
         sys.exit(f"Unknown set: {', '.join(bad)}. Choose from: {', '.join(MODELS)}")
     for group, files in MODELS.items():
-        if (only and group not in only) or (not only and group in ("video14", "image_qwen")):
+        if (only and group not in only) or (not only and group in ("video14", "image_qwen", "audio")):
             continue
         print(f"== {group} models")
         for folder, name, url in files:

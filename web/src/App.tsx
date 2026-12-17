@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, AppConfig, Asset, Character, Episode, Job, Line, Location, Project, Shot, Short, Speaker, SystemInfo, VoiceOptions, DubRow } from "./api";
+import { api, AppConfig, Asset, Character, Episode, Job, Line, Location, Project, Shot, SoundPlan, Short, Speaker, SystemInfo, VoiceOptions, DubRow } from "./api";
 
 // ---------------------------------------------------------------------------
 // Tiny hash router: #/  #/project/1  #/episode/2  #/settings
@@ -183,7 +183,8 @@ function LocationCard({ loc, reload, notify, jobs }: { loc: Location; reload: ()
   const [open, setOpen] = useState(false);
   const [name, setName] = useState(loc.name);
   const [desc, setDesc] = useState(loc.description);
-  useEffect(() => { setName(loc.name); setDesc(loc.description); }, [loc]);
+  const [amb, setAmb] = useState(loc.ambience || "");
+  useEffect(() => { setName(loc.name); setDesc(loc.description); setAmb(loc.ambience || ""); }, [loc]);
   const busy = jobs.jobs.some((j) => j.type === "location_plate" && j.params?.location_id === loc.id && (j.status === "queued" || j.status === "running"));
   return (
     <div className="card char-card">
@@ -193,15 +194,21 @@ function LocationCard({ loc, reload, notify, jobs }: { loc: Location; reload: ()
         <button disabled={busy} title="Make the empty picture of this place (no people)"
           onClick={() => api.post(`/locations/${loc.id}/plate`).then(jobs.refresh).catch(notify)}>
           {busy ? "Making…" : loc.plate_url ? "Make again" : "Make picture"}</button>
+        <button title="Make this place's quiet background sound (looped under its shots)"
+          onClick={() => api.post(`/locations/${loc.id}/ambience`).then(jobs.refresh).catch(notify)}>
+          {loc.ambience_url ? "Room sound again" : "Make room sound"}</button>
         <button className="ghost" onClick={() => setOpen(!open)}>{open ? "Close" : "Edit details"}</button>
       </div>
+      {loc.ambience_url && <audio controls src={loc.ambience_url} preload="none" />}
       {open && (
         <div className="stack">
           <label>Name</label>
           <input value={name} onChange={(e) => setName(e.target.value)} />
           <label>How this place always looks (furniture, colours, light). Changing it clears the picture.</label>
           <textarea rows={4} value={desc} onChange={(e) => setDesc(e.target.value)} />
-          <button className="primary" onClick={() => api.patch(`/locations/${loc.id}`, { name, description: desc })
+          <label>Room sound (what you hear there). Changing it clears the sound.</label>
+          <input value={amb} onChange={(e) => setAmb(e.target.value)} />
+          <button className="primary" onClick={() => api.patch(`/locations/${loc.id}`, { name, description: desc, ambience: amb })
             .then(() => { setOpen(false); reload(); }).catch(notify)}>Save</button>
         </div>
       )}
@@ -476,7 +483,7 @@ function StyleEditor({ p, reload, notify }: { p: Project; reload: () => void; no
 function EpisodePage({ id, go, notify, jobs }: { id: number; go: (s: string) => void; notify: (e: unknown) => void; jobs: JobsCtx }) {
   const [ep, setEp] = useState<Episode | null>(null);
   const [project, setProject] = useState<Project | null>(null);
-  const [tab, setTab] = useState<"shots" | "renders" | "languages">("shots");
+  const [tab, setTab] = useState<"shots" | "renders" | "languages" | "sound">("shots");
   const [from, setFrom] = useState(1);
   const [to, setTo] = useState(8);
   const [animate, setAnimate] = useState(true);
@@ -535,6 +542,7 @@ function EpisodePage({ id, go, notify, jobs }: { id: number; go: (s: string) => 
         <div className="tabs">
           <button className={tab === "shots" ? "on" : ""} onClick={() => setTab("shots")}>Shots</button>
           <button className={tab === "languages" ? "on" : ""} onClick={() => setTab("languages")}>Voices & languages</button>
+          <button className={tab === "sound" ? "on" : ""} onClick={() => setTab("sound")}>Music & sound</button>
           <button className={tab === "renders" ? "on" : ""} onClick={() => setTab("renders")}>Videos & Shorts ({ep.renders.length})</button>
         </div>
       </div>
@@ -580,6 +588,8 @@ function EpisodePage({ id, go, notify, jobs }: { id: number; go: (s: string) => 
         </>
       ) : tab === "languages" ? (
         <LanguagesTab ep={ep} project={project} from={from} to={to} notify={notify} jobs={jobs} />
+      ) : tab === "sound" ? (
+        <SoundTab epId={ep.id} notify={notify} jobs={jobs} />
       ) : (
         <RendersTab ep={ep} notify={notify} refreshJobs={jobs.refresh} reload={load}
                     renderJobs={jobs.jobs.filter((j) => j.episode_id === ep.id && j.type.startsWith("render"))} />
@@ -719,6 +729,57 @@ function ShotCard({ shot, lines, job, characters, locations, reload, notify, ref
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+function SoundTab({ epId, notify, jobs }: { epId: number; notify: (e: unknown) => void; jobs: JobsCtx }) {
+  const [plan, setPlan] = useState<SoundPlan | null>(null);
+  const [moods, setMoods] = useState<Record<number, string>>({});
+  const load = useCallback(() => api.get<SoundPlan>(`/episodes/${epId}/sound`).then((p) => {
+    setPlan(p); setMoods(Object.fromEntries(p.scenes.map((s) => [s.scene, s.mood])));
+  }).catch(notify), [epId, notify]);
+  const done = jobs.jobs.filter((j) => ["sound", "scene_music"].includes(j.type) && j.status === "done").length;
+  useEffect(() => { load(); }, [load, done]);
+  const busy = jobs.jobs.some((j) => j.episode_id === epId && ["sound", "scene_music"].includes(j.type) && (j.status === "queued" || j.status === "running"));
+  if (!plan) return <p>Loading…</p>;
+  return (
+    <div className="stack">
+      <p className="muted">
+        <b>What this does:</b> every scene gets its own background music (made with ACE-Step, free, MIT licence),
+        every place gets its quiet room sound (train rumble, birds, rain…), and the “SFX” lines of your script
+        become real sound effects (Stable Audio Open, free while your channel earns under 1 million dollars a year).
+        The music gets quieter by itself when someone speaks. <b>Button:</b> “Make all music & sound” (the
+        one-click episode does it by itself). <b>Cost:</b> about 10 to 20 minutes of GPU for a whole episode
+        (roughly 15 to 25 cents); the first time, the pod also downloads the two models once (about 14 GB, free).
+      </p>
+      <div className="row gap wrap">
+        <button className="primary" disabled={busy} onClick={() => api.post(`/episodes/${epId}/sound`).then(jobs.refresh).catch(notify)}>
+          {busy ? "Making…" : "Make all music & sound"}</button>
+        <button disabled={busy} onClick={() => api.post(`/episodes/${epId}/sound?redo=true`).then(jobs.refresh).catch(notify)}>Make everything again</button>
+      </div>
+      <h3>Scene music</h3>
+      {plan.scenes.map((s) => (
+        <div key={s.scene} className="card">
+          <b>Scene {s.scene}: {s.title}</b> <span className="muted">(about {s.seconds} s)</span>
+          <label>Mood (change the words, press Save, then Make, to get different music)</label>
+          <div className="row gap wrap">
+            <input style={{ minWidth: 420 }} value={moods[s.scene] ?? ""} onChange={(e) => setMoods({ ...moods, [s.scene]: e.target.value })} />
+            <button onClick={() => api.patch<SoundPlan>(`/episodes/${epId}/music`, { scene: s.scene, mood: moods[s.scene] })
+              .then(setPlan).catch(notify)}>Save</button>
+            <button disabled={busy} onClick={() => api.post(`/episodes/${epId}/scenes/${s.scene}/music`).then(jobs.refresh).catch(notify)}>
+              {s.url ? "Make again" : "Make"}</button>
+          </div>
+          {s.url && <audio controls src={s.url} preload="none" />}
+        </div>
+      ))}
+      <h3>Sound effects from the script</h3>
+      {plan.sfx.length === 0 && <p className="muted">This episode has no “SFX:” lines.</p>}
+      {plan.sfx.map((x) => (
+        <div key={x.id} className="row gap wrap"><span>Shot {x.shot}: {x.text}</span>
+          {x.url ? <audio controls src={x.url} preload="none" /> : <span className="muted">not made yet</span>}</div>
+      ))}
+      <p className="muted">Room sound for each place is under Series → Locations.</p>
     </div>
   );
 }
@@ -884,6 +945,7 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
   const [takes, setTakes] = useState(1);
   const [faceTakes, setFaceTakes] = useState(3);
   const [autoFix, setAutoFix] = useState(true);
+  const [autoSound, setAutoSound] = useState(true);
   const [smooth, setSmooth] = useState(true);
   const [price, setPrice] = useState(0.74);
   const [password, setPassword] = useState("");
@@ -898,14 +960,14 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
       setInfo(i); setBackend(i.gen_backend); setUrls(i.comfyui_urls); setVideoUrls(i.comfyui_video_urls);
       setClipMode(i.clip_mode); setLowVram(i.low_vram); setVideoModel(i.video_model ?? "5b");
       setImageModel(i.image_model ?? "klein4b"); setUpscale(i.upscale ?? true); setClipHd(i.clip_hd ?? true); setAutoCheck(i.auto_check ?? true); setAutoTrain(i.auto_train ?? true); setTakes(i.clip_takes ?? 1);
-      setFaceTakes(i.face_takes ?? 3); setAutoFix(i.auto_fix ?? true);
+      setFaceTakes(i.face_takes ?? 3); setAutoFix(i.auto_fix ?? true); setAutoSound(i.auto_sound ?? true);
       setSmooth(i.smooth_motion ?? true); setPrice(i.gpu_price_per_hour ?? 0.74); setVoiceUrl(i.voice_url ?? "");
     } catch (e) { notify(e); } finally { setChecking(false); }
   }, [notify]);
   useEffect(() => { load(); }, [load]);
   const save = () => api.put("/system/settings", {
     gen_backend: backend, comfyui_urls: urls, comfyui_video_urls: videoUrls, clip_mode: clipMode, low_vram: lowVram,
-    video_model: videoModel, image_model: imageModel, upscale, clip_hd: clipHd, auto_check: autoCheck, auto_train: autoTrain, clip_takes: takes, face_takes: faceTakes, auto_fix: autoFix, smooth_motion: smooth, gpu_price_per_hour: price, voice_url: voiceUrl,
+    video_model: videoModel, image_model: imageModel, upscale, clip_hd: clipHd, auto_check: autoCheck, auto_train: autoTrain, clip_takes: takes, face_takes: faceTakes, auto_fix: autoFix, auto_sound: autoSound, smooth_motion: smooth, gpu_price_per_hour: price, voice_url: voiceUrl,
     ...(voicePassword ? { voice_password: voicePassword } : {}),
     // passwords are only sent when you type a new one
     ...(password ? { comfyui_password: password } : {}),
@@ -982,6 +1044,8 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
           </select>
           <label className="check"><input type="checkbox" checked={autoFix} onChange={(e) => setAutoFix(e.target.checked)} />
             Touch up faces: after a face is made, repair small flaws (hands, glasses, eyes) without redrawing it (Qwen only, one extra picture)</label>
+          <label className="check"><input type="checkbox" checked={autoSound} onChange={(e) => setAutoSound(e.target.checked)} />
+            Music & sound: the one-click episode makes scene music, room sound and sound effects (about 15 minutes of GPU per episode)</label>
           <label className="check"><input type="checkbox" checked={smooth} onChange={(e) => setSmooth(e.target.checked)} />
             Smooth motion: add in-between frames to calm clips when editing (free, on this PC's CPU, about 1 min per clip once)</label>
           <label>GPU price per hour, for the cost estimate ($)</label>

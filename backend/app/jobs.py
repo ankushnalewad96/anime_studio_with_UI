@@ -20,7 +20,7 @@ from .models import Asset, Character, Episode, Job, Line, Short, Shot, Speaker
 log = logging.getLogger(__name__)
 
 GPU_TYPES = {"shot_images", "shot_clip", "character_master", "character_turnaround", "character_expressions",
-             "train_face", "location_plate"}
+             "train_face", "location_plate", "sound", "scene_music", "location_ambience"}
 
 
 # ---------------------------------------------------------------------------
@@ -218,6 +218,32 @@ def _location_plate(db, job, progress, tick):
     loc = db.get(Location, job.params["location_id"])
     progress(0.05, f"Making the empty picture of {loc.name}")
     return {"asset_id": location_plate(db, loc, on_tick=tick)}
+
+
+def _sound(db, job, progress, tick):
+    from .pipeline.sound import make_all
+
+    ep = db.get(Episode, job.params["episode_id"])
+    made = make_all(db, ep, on_tick=tick, progress=progress, redo=bool(job.params.get("redo")))
+    progress(1.0, f"Made {made['music']} music tracks, {made['ambience']} room sounds, {made['sfx']} sound effects")
+    return made
+
+
+def _scene_music(db, job, progress, tick):
+    from .pipeline.sound import make_scene_music
+
+    ep = db.get(Episode, job.params["episode_id"])
+    progress(0.05, f"Music for scene {job.params['scene']}")
+    return {"asset_id": make_scene_music(db, ep, int(job.params["scene"]), on_tick=tick)}
+
+
+def _location_ambience(db, job, progress, tick):
+    from .models import Location
+    from .pipeline.sound import make_ambience
+
+    loc = db.get(Location, job.params["location_id"])
+    progress(0.05, f"Room sound for {loc.name}")
+    return {"asset_id": make_ambience(db, loc, on_tick=tick)}
 
 
 def _voices(db, job, progress, tick):
@@ -537,8 +563,15 @@ def _produce(db, job, progress, tick):
     v = create_job(db, "voices", {"episode_id": ep.id, "shot_numbers": nums}, project_id=ep.project_id,
                    episode_id=ep.id, depends_on=[acting.id] if acting else None)
     created.append(v.id)
+    sound = None
+    if real_mode and job.params.get("sound", True) and _truthy(runtime_value(db, "auto_sound")):
+        # Scene music, room sound and effects (after the voices, so the music fits each scene's length)
+        sound = create_job(db, "sound", {"episode_id": ep.id}, project_id=ep.project_id, episode_id=ep.id,
+                           depends_on=[v.id])
+        created.append(sound.id)
     r = create_job(db, "render_episode", {"episode_id": ep.id, "shot_numbers": nums}, project_id=ep.project_id,
-                   episode_id=ep.id, depends_on=list(img_jobs.values()) + clip_jobs + [v.id])
+                   episode_id=ep.id, depends_on=list(img_jobs.values()) + clip_jobs + [v.id] +
+                   ([sound.id] if sound else []))
     created.append(r.id)
     langs = [x for x in (ep.project.languages or []) if x != "en"]
     if langs and acting is not None and job.params.get("dubs", True):
@@ -559,6 +592,9 @@ HANDLERS = {
     "character_master": _character_master,
     "character_turnaround": _character_turnaround,
     "location_plate": _location_plate,
+    "sound": _sound,
+    "scene_music": _scene_music,
+    "location_ambience": _location_ambience,
     "train_face": _train_face,
     "character_expressions": _character_expressions,
     "voices": _voices,

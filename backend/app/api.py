@@ -79,6 +79,7 @@ def system(db: Session = Depends(get_db)):
         "clip_takes": int(runtime_value(db, "clip_takes") or 1),
         "face_takes": int(runtime_value(db, "face_takes") or 1),
         "auto_fix": _truthy(runtime_value(db, "auto_fix")),
+        "auto_sound": _truthy(runtime_value(db, "auto_sound")),
         "smooth_motion": _truthy(runtime_value(db, "smooth_motion")),
         "gpu_price_per_hour": float(runtime_value(db, "gpu_price_per_hour") or 0),
         "face_check": face_models_ready(),
@@ -159,6 +160,7 @@ class SettingsIn(BaseModel):
     clip_takes: int | None = None
     face_takes: int | None = None
     auto_fix: bool | None = None
+    auto_sound: bool | None = None
     smooth_motion: bool | None = None
     gpu_price_per_hour: float | None = None
     voice_url: str | None = None
@@ -333,6 +335,7 @@ class LocationIn(BaseModel):
     key: str | None = None
     name: str | None = None
     description: str | None = None
+    ambience: str | None = None
 
 
 @router.post("/projects/{pid}/locations")
@@ -357,8 +360,68 @@ def update_location(lid: int, body: LocationIn, db: Session = Depends(get_db)):
     if body.description is not None and body.description.strip() != loc.description:
         loc.description = body.description.strip()
         loc.plate_asset_id = None  # a new look needs a new picture
+    if body.ambience is not None and body.ambience.strip() != (loc.ambience or ""):
+        loc.ambience = body.ambience.strip()
+        loc.ambience_asset_id = None  # a new sound needs a new recording
     db.commit()
     return ser.location(db, loc)
+
+
+@router.post("/locations/{lid}/ambience")
+def make_ambience(lid: int, db: Session = Depends(get_db)):
+    loc = _get(db, Location, lid)
+    return ser.job(create_job(db, "location_ambience", {"location_id": loc.id}, project_id=loc.project_id))
+
+
+def _sound_plan(db: Session, ep: Episode) -> dict:
+    from .pipeline.sound import fill_music_plan, scene_seconds, scenes
+
+    if fill_music_plan(ep):
+        db.commit()
+    out = []
+    for n, shots in scenes(ep).items():
+        v = (ep.music_plan or {}).get(str(n), {})
+        out.append({"scene": n, "title": shots[0].scene_title, "mood": v.get("mood", ""),
+                    "seconds": round(scene_seconds(ep, n)), "url": ser._asset_url(db, v.get("asset_id"))})
+    sfx = [{"id": ln.id, "shot": ln.shot_number, "text": ln.text, "url": ser._asset_url(db, ln.audio_asset_id)}
+           for ln in ep.lines if ln.kind == "sfx"]
+    return {"scenes": out, "sfx": sfx}
+
+
+@router.get("/episodes/{eid}/sound")
+def get_sound(eid: int, db: Session = Depends(get_db)):
+    return _sound_plan(db, _get(db, Episode, eid))
+
+
+class MusicIn(BaseModel):
+    scene: int
+    mood: str
+
+
+@router.patch("/episodes/{eid}/music")
+def set_music_mood(eid: int, body: MusicIn, db: Session = Depends(get_db)):
+    ep = _get(db, Episode, eid)
+    plan = dict(ep.music_plan or {})
+    if str(body.scene) not in plan:
+        raise HTTPException(404, "No such scene")
+    plan[str(body.scene)] = {"mood": body.mood.strip() or plan[str(body.scene)]["mood"]}  # new mood, new track
+    ep.music_plan = plan
+    db.commit()
+    return _sound_plan(db, ep)
+
+
+@router.post("/episodes/{eid}/sound")
+def make_sound(eid: int, redo: bool = False, db: Session = Depends(get_db)):
+    ep = _get(db, Episode, eid)
+    return ser.job(create_job(db, "sound", {"episode_id": ep.id, "redo": redo}, project_id=ep.project_id,
+                              episode_id=ep.id))
+
+
+@router.post("/episodes/{eid}/scenes/{scene}/music")
+def make_scene_music(eid: int, scene: int, db: Session = Depends(get_db)):
+    ep = _get(db, Episode, eid)
+    return ser.job(create_job(db, "scene_music", {"episode_id": ep.id, "scene": scene}, project_id=ep.project_id,
+                              episode_id=ep.id))
 
 
 @router.post("/locations/{lid}/plate")

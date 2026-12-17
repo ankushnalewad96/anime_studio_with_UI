@@ -31,6 +31,7 @@ def test_episode_slice_and_short():
                 j = c.post(f"/api/characters/{ch['id']}/generate-master").json()
                 assert j["status"] == "done", j
 
+        assert c.post(f"/api/episodes/{eid}/sound").json()["status"] == "done"  # music, room sound, effects
         j = c.post(f"/api/episodes/{eid}/produce", json={"shot_from": 1, "shot_to": 8}).json()
         assert j["status"] == "done", j
         jobs = c.get("/api/jobs", params={"episode_id": eid}).json()

@@ -296,32 +296,39 @@ def _sub_filter(ass: Path) -> str:
     return f"subtitles='{path}':fontsdir='{fonts}'"
 
 
-def audio_chain(music: bool, total: float, voice_in: str = "1:a", music_in: str = "2:a") -> str:
-    """Voice clean-up, music that ducks under speech, and YouTube loudness (-14 LUFS)."""
+def audio_chain(music: bool, total: float, voice_in: str = "1:a", music_in: str = "2:a",
+                fx_in: str | None = None) -> str:
+    """Voice clean-up, music that ducks under speech, room sound and effects, and YouTube loudness
+    (-14 LUFS)."""
     f = (f"[{voice_in}]highpass=f=70,acompressor=threshold=-20dB:ratio=3:attack=5:release=80:makeup=2[vc];")
     if music:
         fade_start = max(0.0, total - 2)
         f += (f"[vc]asplit=2[vk][vs];[{music_in}]volume=-12dB,afade=t=in:d=1,"
               f"afade=t=out:st={fade_start:.2f}:d=2[m];"
               "[m][vs]sidechaincompress=threshold=0.03:ratio=8:attack=15:release=350[md];"
-              "[vk][md]amix=inputs=2:duration=first:normalize=0,")
+              "[vk][md]amix=inputs=2:duration=first:normalize=0")
     else:
-        f += "[vc]"
-    return f + "loudnorm=I=-14:TP=-1.5:LRA=11[aout]"
+        f += "[vc]anull"
+    if fx_in:
+        f += f"[vm];[vm][{fx_in}]amix=inputs=2:duration=first:normalize=0"
+    return f + ",loudnorm=I=-14:TP=-1.5:LRA=11[aout]"
 
 
 def finalize(video: Path, audio: Path, ass: Path, out: Path, music: Path | None, total: float,
-             portrait_from_landscape: bool = False) -> None:
+             portrait_from_landscape: bool = False, fx: Path | None = None) -> None:
     W, H = 1080, 1920
     vchain = ""
     if portrait_from_landscape:
         vchain = (f"split[a][b];[a]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},"
                   f"boxblur=24:2,eq=brightness=-0.12[bg];[b]crop=ih*1.05:ih,scale={W}:-2[fg];"
                   f"[bg][fg]overlay=0:(H-h)/2,")
-    filters = f"[0:v]{vchain}{_sub_filter(ass)},format=yuv420p[v];" + audio_chain(bool(music), total)
     inputs = ["-i", str(video), "-i", str(audio)]
     if music:
         inputs += ["-stream_loop", "-1", "-i", str(music)]
+    if fx:
+        inputs += ["-i", str(fx)]
+    fx_in = f"{3 if music else 2}:a" if fx else None
+    filters = f"[0:v]{vchain}{_sub_filter(ass)},format=yuv420p[v];" + audio_chain(bool(music), total, fx_in=fx_in)
     _ff([*inputs, "-filter_complex", filters, "-map", "[v]", "-map", "[aout]", "-t", f"{total:.3f}",
          "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p",
          "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-movflags", "+faststart", str(out)])
@@ -354,6 +361,15 @@ def _music_path(db, episode: Episode) -> Path | None:
     if episode.music_asset_id and db.get(Asset, episode.music_asset_id):
         return storage.abs_path(db.get(Asset, episode.music_asset_id).path)
     return None
+
+
+def _music_and_fx(db, episode: Episode, placed, work: Path) -> tuple[Path | None, Path | None]:
+    """Scene music (or the one uploaded track) and the room sound / effects track for this timeline."""
+    from .sound import effects_track, music_bed
+
+    music = music_bed(db, episode, placed, work / "music.wav") or _music_path(db, episode)
+    fx = effects_track(db, placed, work / "fx.wav")
+    return music, fx
 
 
 def _fit(data: np.ndarray, slot: float, work: Path, key: str) -> np.ndarray:
@@ -407,12 +423,15 @@ def render_dub_track(db, episode: Episode, shot_numbers: list[int], lang: str, o
                 mix[i:i + len(data)] += data[: len(mix) - i]
         voice = work / "voice.wav"
         sf.write(voice, np.clip(mix[: int(total * SAMPLE_RATE)], -1, 1), SAMPLE_RATE)
-        music = _music_path(db, episode)
+        music, fx = _music_and_fx(db, episode, placed, work)
         rel, out = storage.new_path(out_rel_folder, ".m4a", name)
         inputs = ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-i", str(voice)]
         if music:
             inputs += ["-stream_loop", "-1", "-i", str(music)]
-        _ff([*inputs, "-filter_complex", audio_chain(bool(music), total), "-map", "[aout]", "-t", f"{total:.3f}",
+        if fx:
+            inputs += ["-i", str(fx)]
+        fx_in = f"{3 if music else 2}:a" if fx else None
+        _ff([*inputs, "-filter_complex", audio_chain(bool(music), total, fx_in=fx_in), "-map", "[aout]", "-t", f"{total:.3f}",
              "-c:a", "aac", "-b:a", "192k", "-ar", "48000", str(out)])
     return {"audio": rel, "duration": round(total, 2), "lang": lang}
 
@@ -455,11 +474,11 @@ def render(db, episode: Episode, shot_numbers: list[int], out_rel_folder: str, n
             write_ass(cues, ass, 1080, 1920, font=font)
         else:
             write_ass(cues, ass, W, H, font=font)
-        music = _music_path(db, episode)
+        music, fx = _music_and_fx(db, episode, placed, work)
         if progress:
-            progress(0.85, "Adding voice, music and subtitles")
+            progress(0.85, "Adding voice, music, sound and subtitles")
         rel, out = storage.new_path(out_rel_folder, ".mp4", name)
-        finalize(video, audio, ass, out, music, total, portrait_from_landscape=portrait)
+        finalize(video, audio, ass, out, music, total, portrait_from_landscape=portrait, fx=fx)
         srt_rel, srt = storage.new_path(out_rel_folder, ".srt", name)
         write_srt(cues, srt)
     chapters = []

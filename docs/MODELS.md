@@ -12,6 +12,8 @@ Checked in December 2026. Licenses can change, so check a model's page before yo
 | Fight clips | **Wan 2.2 I2V A14B** (fp8) + start/end frame | Apache 2.0 | Best motion; 832x480, 16 fps, 5 s; 24 GB GPU (rented RTX 4090) |
 | Best pictures (rented GPU) | **Qwen-Image-Edit 2511** (fp8) + Lightning 4-step LoRA | Apache 2.0 | Up to 3 master pictures as references; much better faces and detail; 24 GB GPU |
 | Front/side/back views | **Qwen-Image-Edit 2511 Multiple-Angles LoRA** (fal) | Apache 2.0 | Turns the camera around the person for real side and back views; this PC downloads it and sends it to the pod by itself |
+| Scene music | **ACE-Step 1.5 turbo** | MIT | Instrumental music per scene, mood guessed from the scene; the pod downloads it by itself (9.3 GB) |
+| Room sound and sound effects | **Stable Audio Open 1.0** | Stability AI Community Licence (free for commercial use under 1 million US dollars yearly revenue) | Looped background sound per place and the script's SFX lines; the pod downloads it by itself (5.4 GB) |
 | Voices with emotion (GPU) | **Qwen3-TTS 1.7B CustomVoice** | Apache 2.0 | English, Mandarin (+8 more); acting note per line |
 | Indian-language voices (GPU) | **Indic Parler-TTS** (AI4Bharat) | Apache 2.0 | Hindi, Tamil, Telugu, Bengali and more; named voices |
 | Script translation (GPU) | **Qwen3 8B** | Apache 2.0 | Dub scripts and acting notes; editable in the app |

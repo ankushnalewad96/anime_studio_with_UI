@@ -131,7 +131,69 @@ def make_router(auth, before_training) -> APIRouter:
         tmp.replace(LORA_DIR / name)
         return {"ok": True, "file": name}
 
+    class FetchIn(BaseModel):
+        folder: str     # ComfyUI models sub-folder, e.g. "checkpoints"
+        filename: str
+        url: str        # a Hugging Face download link
+
+    @r.post("/models/fetch")
+    def fetch_model(body: FetchIn, _: None = Depends(auth)):
+        """Download a model file straight onto the pod (the app asks for this once, for music and
+        sound models), so nothing big passes through the PC."""
+        if body.folder not in _MODEL_FOLDERS:
+            raise HTTPException(400, f"folder must be one of {sorted(_MODEL_FOLDERS)}")
+        name = Path(body.filename).name
+        if not name.endswith(".safetensors") or not body.url.startswith("https://huggingface.co/"):
+            raise HTTPException(400, "Only .safetensors files from huggingface.co")
+        dest = MODELS_DIR / body.folder / name
+        with _lock:
+            if dest.exists():
+                return {"file": name, "state": "done"}
+            t = _fetches.get(name)
+            if t is None or not t.is_alive():
+                t = threading.Thread(target=_download, args=(body.url, dest), daemon=True)
+                _fetches[name] = t
+                _fetch_errors.pop(name, None)
+                t.start()
+        return {"file": name, "state": "downloading"}
+
+    @r.get("/models/fetch/{folder}/{file}")
+    def fetch_status(folder: str, file: str, _: None = Depends(auth)):
+        name = Path(file).name
+        dest = MODELS_DIR / folder / name
+        if dest.exists():
+            return {"file": name, "state": "done"}
+        if name in _fetch_errors:
+            return {"file": name, "state": "failed", "error": _fetch_errors[name]}
+        part = dest.with_name(name + ".part")
+        t = _fetches.get(name)
+        state = "downloading" if t is not None and t.is_alive() else "missing"
+        return {"file": name, "state": state, "bytes": part.stat().st_size if part.exists() else 0}
+
     return r
+
+
+MODELS_DIR = LORA_DIR.parent
+_MODEL_FOLDERS = {"checkpoints", "text_encoders", "vae", "diffusion_models", "loras"}
+_fetches: dict[str, threading.Thread] = {}
+_fetch_errors: dict[str, str] = {}
+
+
+def _download(url: str, dest: Path) -> None:
+    import requests
+
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    part = dest.with_name(dest.name + ".part")
+    try:
+        with requests.get(url, stream=True, timeout=60) as r:
+            r.raise_for_status()
+            with open(part, "wb") as f:
+                for chunk in r.iter_content(8 << 20):
+                    f.write(chunk)
+        part.replace(dest)
+    except Exception as e:  # noqa: BLE001
+        _fetch_errors[dest.name] = str(e)[:300]
+        part.unlink(missing_ok=True)
 
 
 def _final_lora(d: Path, name: str) -> Path | None:

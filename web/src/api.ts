@@ -23,7 +23,12 @@ export type Project = {
   characters: Character[]; speakers: Speaker[]; locations?: Location[];
   episodes: { id: number; number: number; title: string; shots: number }[];
 };
-export type Location = { id: number; key: string; name: string; description: string; plate_url: string | null };
+export type Location = { id: number; key: string; name: string; description: string; plate_url: string | null;
+  ambience?: string; ambience_url?: string | null };
+export type SoundPlan = {
+  scenes: { scene: number; title: string; mood: string; seconds: number; url: string | null }[];
+  sfx: { id: number; shot: number; text: string; url: string | null }[];
+};
 export type Shot = {
   id: number; number: number; scene_number: number; scene_title: string; quote: string; prompt: string;
   refs: string[]; animate: boolean; motion_prompt: string; memory: boolean; overlay_text: string;
@@ -51,7 +56,7 @@ export type AppConfig = { gen_backend: string; clip_mode: "ai" | "zoom"; low_vra
 export type SystemInfo = {
   gen_backend: string; comfyui_urls: string; comfyui_video_urls: string; clip_mode: "ai" | "zoom";
   low_vram: boolean; image_size: string; image_workflow: string; video_workflow: string;
-  tts_backend: string; queue_mode: string; video_model?: string; image_model?: string; upscale?: boolean; clip_hd?: boolean; auto_check?: boolean; face_check?: boolean; auto_train?: boolean; clip_takes?: number; face_takes?: number; auto_fix?: boolean; smooth_motion?: boolean; gpu_price_per_hour?: number; has_password?: boolean;
+  tts_backend: string; queue_mode: string; video_model?: string; image_model?: string; upscale?: boolean; clip_hd?: boolean; auto_check?: boolean; face_check?: boolean; auto_train?: boolean; clip_takes?: number; face_takes?: number; auto_fix?: boolean; auto_sound?: boolean; smooth_motion?: boolean; gpu_price_per_hour?: number; has_password?: boolean;
   voice_url?: string; has_voice_password?: boolean;
   voice_server?: { online: boolean; gpu?: string; engines?: string[]; error?: string }; has_video_password?: boolean;
   servers: { url: string; online: boolean; gpu?: string; vram_gb?: number; error?: string; used_for: string[];

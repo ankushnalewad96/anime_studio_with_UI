@@ -207,7 +207,7 @@ class ComfyClient:
         for nid, out in outputs.items():
             if node_id and nid != node_id:
                 continue
-            for key in ("images", "videos", "gifs", "video"):
+            for key in ("images", "videos", "gifs", "video", "audio"):
                 for item in out.get(key, []) or []:
                     if not isinstance(item, dict) or "filename" not in item:
                         continue

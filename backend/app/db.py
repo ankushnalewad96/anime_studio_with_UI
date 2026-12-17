@@ -71,6 +71,8 @@ _NEW_COLUMNS = {
                    "lora_status": "VARCHAR(20) DEFAULT ''"},
     "speakers": {"gender": "VARCHAR(10) DEFAULT ''", "voices": "JSON"},
     "lines": {"emotion": "TEXT DEFAULT ''"},
+    "locations": {"ambience": "TEXT DEFAULT ''", "ambience_asset_id": "INTEGER"},
+    "episodes": {"music_plan": "JSON"},
 }
 
 

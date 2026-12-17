@@ -76,7 +76,8 @@ def project(db: Session, p: Project, full: bool = True) -> dict:
 
 def location(db: Session, loc) -> dict:
     return {"id": loc.id, "key": loc.key, "name": loc.name, "description": loc.description,
-            "plate_url": _asset_url(db, loc.plate_asset_id)}
+            "plate_url": _asset_url(db, loc.plate_asset_id), "ambience": loc.ambience or "",
+            "ambience_url": _asset_url(db, loc.ambience_asset_id)}
 
 
 def shot(db: Session, s: Shot) -> dict:
