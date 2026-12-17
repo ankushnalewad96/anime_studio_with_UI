@@ -81,6 +81,7 @@ def system(db: Session = Depends(get_db)):
         "auto_fix": _truthy(runtime_value(db, "auto_fix")),
         "auto_sound": _truthy(runtime_value(db, "auto_sound")),
         "auto_lipsync": _truthy(runtime_value(db, "auto_lipsync")),
+        "auto_director": _truthy(runtime_value(db, "auto_director")),
         "extend_clips": _truthy(runtime_value(db, "extend_clips")),
         "smooth_motion": _truthy(runtime_value(db, "smooth_motion")),
         "gpu_price_per_hour": float(runtime_value(db, "gpu_price_per_hour") or 0),
@@ -164,6 +165,7 @@ class SettingsIn(BaseModel):
     auto_fix: bool | None = None
     auto_sound: bool | None = None
     auto_lipsync: bool | None = None
+    auto_director: bool | None = None
     extend_clips: bool | None = None
     smooth_motion: bool | None = None
     gpu_price_per_hour: float | None = None
@@ -435,6 +437,51 @@ def make_scene_music(eid: int, scene: int, db: Session = Depends(get_db)):
                               episode_id=ep.id))
 
 
+# ---------------------------------------------------------------------------
+# Director pass: framing, camera, pacing and cuts for every shot (instant, no GPU)
+# ---------------------------------------------------------------------------
+@router.get("/episodes/{eid}/director")
+def get_director(eid: int, db: Session = Depends(get_db)):
+    from .pipeline.director import plan_episode
+
+    ep = _get(db, Episode, eid)
+    return {"directed": bool(ep.directed), "shots": [p.as_dict() for p in plan_episode(ep)]}
+
+
+class DirectorChoice(BaseModel):
+    shot_id: int
+    framing: str | None = None
+    camera: str | None = None
+    hold: float | None = None
+    transition: str | None = None
+
+
+class DirectorIn(BaseModel):
+    shots: list[DirectorChoice] | None = None  # leave out to accept every suggestion
+
+
+@router.post("/episodes/{eid}/director")
+def apply_director(eid: int, body: DirectorIn, db: Session = Depends(get_db)):
+    from .pipeline.director import FRAMINGS, apply_plan, plan_episode
+    from .pipeline.generate import CAMERA_MOVES
+
+    ep = _get(db, Episode, eid)
+    if body.shots is None:
+        choices = [p.as_dict() for p in plan_episode(ep)]
+    else:
+        choices = [c.model_dump(exclude_none=True) for c in body.shots]
+        for c in choices:
+            if c.get("framing") and c["framing"] not in FRAMINGS:
+                raise HTTPException(400, f"framing must be one of: {', '.join(FRAMINGS)}")
+            if c.get("camera") and c["camera"] not in CAMERA_MOVES:
+                raise HTTPException(400, f"camera must be one of: {', '.join(CAMERA_MOVES)}")
+            if c.get("transition") and c["transition"] not in ("cut", "fade"):
+                raise HTTPException(400, "transition must be cut or fade")
+    changed = apply_plan(ep, choices)
+    db.commit()
+    return {"changed": changed, "directed": True, "shots": [p.as_dict() for p in plan_episode(ep)]}
+
+
 @router.post("/locations/{lid}/plate")
 def make_plate(lid: int, db: Session = Depends(get_db)):
     loc = _get(db, Location, lid)
@@ -635,6 +682,7 @@ class ShotIn(BaseModel):
     end_prompt: str | None = None
     location: str | None = None  # a location key, or "" for no fixed place
     camera: str | None = None  # a camera move, or "" for automatic
+    transition: str | None = None  # "cut" or "fade" (into this shot)
 
 
 @router.patch("/shots/{sid}")
@@ -647,6 +695,10 @@ def update_shot(sid: int, body: ShotIn, db: Session = Depends(get_db)):
             v = (v or "").strip()
             if v and v not in CAMERA_MOVES:
                 raise HTTPException(400, f"camera must be one of: {', '.join(CAMERA_MOVES)} (or empty)")
+        if k == "transition":
+            v = (v or "").strip()
+            if v not in ("", "cut", "fade"):
+                raise HTTPException(400, "transition must be cut or fade")
         if k == "location":
             v = (v or "").strip().upper() or "-"
             known = {loc.key for loc in s.episode.project.locations}

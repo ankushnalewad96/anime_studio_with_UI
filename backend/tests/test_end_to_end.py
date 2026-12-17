@@ -41,6 +41,8 @@ def test_episode_slice_and_short():
         shot1 = ep["shots"][0]
         assert len(shot1["selected_urls"]) == 2 and shot1["video_url"]
         assert ep["renders"], "no render produced"
+        # The director ran first: scene 2 opens with a fade through black
+        assert ep["directed"] and any(s["transition"] == "fade" for s in ep["shots"][:8])
         root = get_settings().data_dir
         video = root / ep["renders"][0]["url"].removeprefix("/files/")
         w, h, dur = _probe(video)

@@ -105,7 +105,7 @@ def shot(db: Session, s: Shot) -> dict:
         "action": _is_action(s), "action_set": s.action, "end_prompt": s.end_prompt or "",
         "location": "" if s.location in (None, "-") else s.location,
         "talking": _talking(db, s),
-        "camera": s.camera or "", "camera_auto": _auto_cam(s),
+        "camera": s.camera or "", "camera_auto": _auto_cam(s), "transition": s.transition or "cut",
         "video_asset_id": s.video_asset_id, "video_url": _asset_url(db, s.video_asset_id),
     }
 
@@ -126,7 +126,7 @@ def episode(db: Session, e: Episode) -> dict:
     renders = [asset(r) for r in renders if (r.meta or {}).get("episode_id") == e.id]
     return {
         "id": e.id, "project_id": e.project_id, "number": e.number, "title": e.title,
-        "music_url": _asset_url(db, e.music_asset_id),
+        "music_url": _asset_url(db, e.music_asset_id), "directed": bool(e.directed),
         "shots": [shot(db, s) for s in e.shots],
         "lines": [line(db, ln) for ln in e.lines],
         "shorts": [short(s) for s in e.shorts],

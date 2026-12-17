@@ -80,6 +80,7 @@ class Settings(BaseSettings):
     clip_retries: int = 1      # extra tries for a frozen or black clip (clips are expensive)
     face_takes: int = 3        # versions made of each character's master face; the best is kept, the rest stay to pick from
     extend_clips: bool = True  # long shots get a second clip that continues the motion (about 10 s instead of 5)
+    auto_director: bool = True  # one click first lets the director choose framing, camera, pacing and cuts
     auto_lipsync: bool = True  # talking shots get a clip whose mouth follows the voice (after the voices)
     auto_sound: bool = True    # the one-click episode makes scene music, room sound and sound effects
     auto_fix: bool = True      # after a master face is made, repair small flaws (hands, glasses, eyes) without redrawing it

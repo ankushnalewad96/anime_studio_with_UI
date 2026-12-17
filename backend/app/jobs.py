@@ -475,6 +475,17 @@ def _produce(db, job, progress, tick):
                 + f"Waiting for your OK on these faces: {', '.join(waiting)}. Open the series page, check each "
                 "character's picture and press Approve (or Generate for a new one), then press the button again.")
 
+    # The director pass (instant, no GPU): framing, camera move, pacing and cuts, once per episode.
+    # It runs before any picture is made, so the pictures already use the chosen framing.
+    from .pipeline.generate import _truthy as _director_on
+
+    if not ep.directed and _director_on(runtime_value(db, "auto_director")):
+        from .pipeline.director import auto_direct
+
+        auto_direct(ep)
+        db.commit()
+        shots = [s for s in ep.shots if s.number in nums]
+
     # Studio model sheets: front/side/back views and an expression sheet for every approved face (once)
     sheet_jobs: list[str] = []
     loc_done: set[int] = set()

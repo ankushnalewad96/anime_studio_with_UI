@@ -100,6 +100,7 @@ class Episode(Base):
     music_asset_id: Mapped[int | None] = mapped_column(ForeignKey("assets.id", ondelete="SET NULL"), nullable=True)
     # Scene music: {"<scene number>": {"mood": "...", "asset_id": 12}}
     music_plan: Mapped[dict] = mapped_column(JSON, default=dict)
+    directed: Mapped[bool] = mapped_column(Boolean, default=False)  # the director pass has been applied
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
     project: Mapped[Project] = relationship(back_populates="episodes")
@@ -135,6 +136,7 @@ class Shot(Base):
     end_prompt: Mapped[str] = mapped_column(Text, default="")
     location: Mapped[str | None] = mapped_column(String(50), nullable=True, default=None)  # Location.key
     camera: Mapped[str] = mapped_column(String(30), default="")  # camera move for the AI clip ("" = automatic)
+    transition: Mapped[str] = mapped_column(String(10), default="")  # into this shot: "" / "cut" or "fade"
     # Chosen pictures (asset ids, shown back to back) and chosen clip
     selected_images: Mapped[list] = mapped_column(JSON, default=list)
     video_asset_id: Mapped[int | None] = mapped_column(ForeignKey("assets.id", ondelete="SET NULL"), nullable=True)

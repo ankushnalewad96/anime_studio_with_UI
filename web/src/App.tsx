@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, AppConfig, Asset, Character, Episode, Job, Line, Location, Project, Shot, SoundPlan, Short, Speaker, SystemInfo, VoiceOptions, DubRow } from "./api";
+import { api, AppConfig, Asset, Character, Episode, Job, Line, Location, Project, Shot, SoundPlan, DirectorPlan, DirectorShot, Short, Speaker, SystemInfo, VoiceOptions, DubRow } from "./api";
 
 // ---------------------------------------------------------------------------
 // Tiny hash router: #/  #/project/1  #/episode/2  #/settings
@@ -490,7 +490,7 @@ function StyleEditor({ p, reload, notify }: { p: Project; reload: () => void; no
 function EpisodePage({ id, go, notify, jobs }: { id: number; go: (s: string) => void; notify: (e: unknown) => void; jobs: JobsCtx }) {
   const [ep, setEp] = useState<Episode | null>(null);
   const [project, setProject] = useState<Project | null>(null);
-  const [tab, setTab] = useState<"shots" | "renders" | "languages" | "sound">("shots");
+  const [tab, setTab] = useState<"shots" | "renders" | "languages" | "sound" | "director">("shots");
   const [from, setFrom] = useState(1);
   const [to, setTo] = useState(8);
   const [animate, setAnimate] = useState(true);
@@ -549,6 +549,7 @@ function EpisodePage({ id, go, notify, jobs }: { id: number; go: (s: string) => 
         <div className="tabs">
           <button className={tab === "shots" ? "on" : ""} onClick={() => setTab("shots")}>Shots</button>
           <button className={tab === "languages" ? "on" : ""} onClick={() => setTab("languages")}>Voices & languages</button>
+          <button className={tab === "director" ? "on" : ""} onClick={() => setTab("director")}>🎬 Director{ep.directed ? "" : " (new)"}</button>
           <button className={tab === "sound" ? "on" : ""} onClick={() => setTab("sound")}>Music & sound</button>
           <button className={tab === "renders" ? "on" : ""} onClick={() => setTab("renders")}>Videos & Shorts ({ep.renders.length})</button>
         </div>
@@ -597,6 +598,8 @@ function EpisodePage({ id, go, notify, jobs }: { id: number; go: (s: string) => 
         <LanguagesTab ep={ep} project={project} from={from} to={to} notify={notify} jobs={jobs} />
       ) : tab === "sound" ? (
         <SoundTab epId={ep.id} notify={notify} jobs={jobs} />
+      ) : tab === "director" ? (
+        <DirectorTab epId={ep.id} notify={notify} reload={load} />
       ) : (
         <RendersTab ep={ep} notify={notify} refreshJobs={jobs.refresh} reload={load}
                     renderJobs={jobs.jobs.filter((j) => j.episode_id === ep.id && j.type.startsWith("render"))} />
@@ -626,7 +629,7 @@ function ShotCard({ shot, lines, job, characters, locations, reload, notify, ref
     prompt: form.prompt, refs: form.refs, animate: form.animate, motion_prompt: form.motion_prompt,
     memory: form.memory, overlay_text: form.overlay_text,
     action: form.action_set ?? null, end_prompt: form.end_prompt ?? "", location: form.location ?? "",
-    camera: form.camera ?? "",
+    camera: form.camera ?? "", transition: form.transition ?? "cut",
   }).then(reload).catch(notify);
   const run = (path: string) => api.post(path).then(refreshJobs).catch(notify);
 
@@ -722,6 +725,11 @@ function ShotCard({ shot, lines, job, characters, locations, reload, notify, ref
               <option value="">Automatic ({(shot.camera_auto || "").replace("_", " ")})</option>
               {CAMERA_CHOICES.map(([k, t]) => <option key={k} value={k}>{t}</option>)}
             </select>
+            <label>How this shot starts</label>
+            <select value={form.transition ?? "cut"} onChange={(e) => setForm({ ...form, transition: e.target.value })}>
+              <option value="cut">Straight cut</option>
+              <option value="fade">Short fade through black (new scene)</option>
+            </select>
             <label>Place (its fixed look and empty picture are used for this shot's background)</label>
             <select value={form.location ?? ""} onChange={(e) => setForm({ ...form, location: e.target.value })}>
               <option value="">No fixed place</option>
@@ -744,6 +752,69 @@ function ShotCard({ shot, lines, job, characters, locations, reload, notify, ref
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+const FRAMING_CHOICES: [string, string][] = [
+  ["wide", "Wide (shows the place)"], ["medium", "Medium (waist up)"], ["close-up", "Close-up (face)"],
+  ["extreme close-up", "Extreme close-up (eyes, hands)"], ["over-the-shoulder", "Over the shoulder"],
+];
+
+function DirectorTab({ epId, notify, reload }: { epId: number; notify: (e: unknown) => void; reload: () => void }) {
+  const [plan, setPlan] = useState<DirectorPlan | null>(null);
+  const [rows, setRows] = useState<DirectorShot[]>([]);
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState("");
+  const load = useCallback(() => api.get<DirectorPlan>(`/episodes/${epId}/director`).then((p) => { setPlan(p); setRows(p.shots); })
+    .catch(notify), [epId, notify]);
+  useEffect(() => { load(); }, [load]);
+  const change = (i: number, patch: Partial<DirectorShot>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  const apply = () => {
+    setSaving(true);
+    api.post<DirectorPlan & { changed: number }>(`/episodes/${epId}/director`, {
+      shots: rows.map(({ shot_id, framing, camera, hold, transition }) => ({ shot_id, framing, camera, hold, transition })),
+    }).then((r) => { setPlan(r); setRows(r.shots); reload(); setSaved(`Saved: ${r.changed} shots changed.`); })
+      .catch(notify).finally(() => setSaving(false));
+  };
+  if (!plan) return <p>Loading…</p>;
+  return (
+    <div className="stack">
+      <p className="muted">
+        <b>What this does:</b> like a film director, it decides for every shot how close the camera is (wide, medium,
+        close-up), how the camera moves, how long a silent shot stays on screen, and whether the shot starts with a
+        straight cut or a short fade (used when the scene changes). It follows simple film rules: a new scene opens
+        wide so viewers know where they are, someone talking gets a close-up, fights are medium shots with a handheld
+        camera, and it never repeats the same framing or camera move three times in a row. Each row says why.
+        <b> Button:</b> change anything you like, then “Use these choices”. The one-click episode button uses the
+        suggestions by itself the first time. <b>Cost:</b> free and instant (no GPU). Pictures already made keep
+        their old framing until you make them again.
+      </p>
+      <div className="row gap wrap">
+        <button className="primary" disabled={saving} onClick={apply}>{saving ? "Saving…" : "✔ Use these choices"}</button>
+        <button onClick={load}>Reset to the director's suggestions</button>
+        {saved ? <span className="ok">{saved}</span> : plan.directed && <span className="muted">Already used once for this episode.</span>}
+      </div>
+      <table className="director">
+        <thead><tr><th>Shot</th><th>Framing</th><th>Camera move</th><th>Silent shot stays (s)</th><th>Starts with</th><th>Why</th></tr></thead>
+        <tbody>
+          {rows.map((r, i) => (
+            <tr key={r.shot_id} className={i > 0 && rows[i - 1].scene !== r.scene ? "new-scene" : ""}>
+              <td>{r.number}<span className="muted"> · sc {r.scene}</span></td>
+              <td><select value={r.framing} onChange={(e) => change(i, { framing: e.target.value })}>
+                {FRAMING_CHOICES.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></td>
+              <td><select value={r.camera} onChange={(e) => change(i, { camera: e.target.value })}>
+                {CAMERA_CHOICES.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></td>
+              <td><input type="number" min={0} max={15} step={0.5} style={{ width: 70 }} value={r.hold}
+                title="Only for shots with no voice line (shots with a voice last as long as the line). 0 = automatic."
+                onChange={(e) => change(i, { hold: +e.target.value })} /></td>
+              <td><select value={r.transition} onChange={(e) => change(i, { transition: e.target.value })}>
+                <option value="cut">Cut</option><option value="fade">Fade</option></select></td>
+              <td className="muted small">{r.reason}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
@@ -962,6 +1033,7 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
   const [autoFix, setAutoFix] = useState(true);
   const [autoSound, setAutoSound] = useState(true);
   const [autoLips, setAutoLips] = useState(true);
+  const [autoDirector, setAutoDirector] = useState(true);
   const [extend, setExtend] = useState(true);
   const [smooth, setSmooth] = useState(true);
   const [price, setPrice] = useState(0.74);
@@ -977,14 +1049,14 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
       setInfo(i); setBackend(i.gen_backend); setUrls(i.comfyui_urls); setVideoUrls(i.comfyui_video_urls);
       setClipMode(i.clip_mode); setLowVram(i.low_vram); setVideoModel(i.video_model ?? "5b");
       setImageModel(i.image_model ?? "klein4b"); setUpscale(i.upscale ?? true); setClipHd(i.clip_hd ?? true); setAutoCheck(i.auto_check ?? true); setAutoTrain(i.auto_train ?? true); setTakes(i.clip_takes ?? 1);
-      setFaceTakes(i.face_takes ?? 3); setAutoFix(i.auto_fix ?? true); setAutoSound(i.auto_sound ?? true); setAutoLips(i.auto_lipsync ?? true); setExtend(i.extend_clips ?? true);
+      setFaceTakes(i.face_takes ?? 3); setAutoFix(i.auto_fix ?? true); setAutoSound(i.auto_sound ?? true); setAutoLips(i.auto_lipsync ?? true); setAutoDirector(i.auto_director ?? true); setExtend(i.extend_clips ?? true);
       setSmooth(i.smooth_motion ?? true); setPrice(i.gpu_price_per_hour ?? 0.74); setVoiceUrl(i.voice_url ?? "");
     } catch (e) { notify(e); } finally { setChecking(false); }
   }, [notify]);
   useEffect(() => { load(); }, [load]);
   const save = () => api.put("/system/settings", {
     gen_backend: backend, comfyui_urls: urls, comfyui_video_urls: videoUrls, clip_mode: clipMode, low_vram: lowVram,
-    video_model: videoModel, image_model: imageModel, upscale, clip_hd: clipHd, auto_check: autoCheck, auto_train: autoTrain, clip_takes: takes, face_takes: faceTakes, auto_fix: autoFix, auto_sound: autoSound, auto_lipsync: autoLips, extend_clips: extend, smooth_motion: smooth, gpu_price_per_hour: price, voice_url: voiceUrl,
+    video_model: videoModel, image_model: imageModel, upscale, clip_hd: clipHd, auto_check: autoCheck, auto_train: autoTrain, clip_takes: takes, face_takes: faceTakes, auto_fix: autoFix, auto_sound: autoSound, auto_lipsync: autoLips, auto_director: autoDirector, extend_clips: extend, smooth_motion: smooth, gpu_price_per_hour: price, voice_url: voiceUrl,
     ...(voicePassword ? { voice_password: voicePassword } : {}),
     // passwords are only sent when you type a new one
     ...(password ? { comfyui_password: password } : {}),
@@ -1063,6 +1135,8 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
             Touch up faces: after a face is made, repair small flaws (hands, glasses, eyes) without redrawing it (Qwen only, one extra picture)</label>
           <label className="check"><input type="checkbox" checked={extend} onChange={(e) => setExtend(e.target.checked)} />
             Longer motion: when a shot plays longer than one clip (about 5 s), a second clip continues the movement from the last frame instead of freezing (one extra clip per long shot)</label>
+          <label className="check"><input type="checkbox" checked={autoDirector} onChange={(e) => setAutoDirector(e.target.checked)} />
+            Director: the first one-click run of an episode picks framing, camera moves, pacing and fades for every shot (free, instant; review it on the episode's 🎬 Director tab)</label>
           <label className="check"><input type="checkbox" checked={autoLips} onChange={(e) => setAutoLips(e.target.checked)} />
             Lip sync: when a character speaks on screen (not the narrator), the one-click episode makes that shot's clip so the mouth moves with the voice (Wan 2.2 S2V, free; about 3 to 5 minutes of GPU per talking shot)</label>
           <label className="check"><input type="checkbox" checked={autoSound} onChange={(e) => setAutoSound(e.target.checked)} />

@@ -44,6 +44,9 @@ class Placed:
     lines: list[tuple[Line, float]] = field(default_factory=list)  # (line, start time)
 
 
+FADE = 0.4  # seconds of the fade through black at a "fade" cut
+
+
 def _ff(args: list[str]) -> None:
     cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", *args]
     r = subprocess.run(cmd, capture_output=True, text=True)
@@ -259,8 +262,19 @@ def render_segments(db, placed: list[Placed], all_shots: dict[int, Shot], work: 
             for i, img in enumerate(pics):
                 d = remaining / len(pics)
                 parts.append((kind, img, d))
+        # Director's cuts: a short fade through black into a shot marked "fade" (scene changes), and
+        # out of the shot before it. The shot keeps its length, so voices stay in sync.
+        fade_in = n > 0 and (shot.transition or "") == "fade"
+        fade_out = n + 1 < len(placed) and (placed[n + 1].shot.transition or "") == "fade"
+        base_extra = extra
         for i, (kind, src, d) in enumerate(parts):
             out = work / f"seg_{n:04d}_{i}.mp4"
+            fd = min(FADE, d / 3)
+            extra = base_extra
+            if fade_in and i == 0:
+                extra += f",fade=t=in:st=0:d={fd:.2f}"
+            if fade_out and i == len(parts) - 1:
+                extra += f",fade=t=out:st={max(0.0, d - fd):.2f}:d={fd:.2f}"
             if kind == "clip" or src.suffix.lower() == ".mp4":
                 if kind == "still":  # hold the last frame of the clip
                     last = work / f"last_{n}.png"

@@ -64,7 +64,8 @@ def init_db() -> None:
 # Columns added after the first release. create_all() makes new tables but does not
 # change old ones, so add them here (works on SQLite and Postgres).
 _NEW_COLUMNS = {
-    "shots": {"action": "BOOLEAN", "end_prompt": "TEXT DEFAULT ''", "location": "VARCHAR(50)", "camera": "VARCHAR(30) DEFAULT ''"},
+    "shots": {"action": "BOOLEAN", "end_prompt": "TEXT DEFAULT ''", "location": "VARCHAR(50)", "camera": "VARCHAR(30) DEFAULT ''",
+              "transition": "VARCHAR(10) DEFAULT ''"},
     "projects": {"languages": "JSON", "look": "VARCHAR(30) DEFAULT ''"},
     "characters": {"approved": "BOOLEAN DEFAULT FALSE", "sheet": "JSON", "turnaround_asset_id": "INTEGER", "expressions_asset_id": "INTEGER",
                    "lora_file": "VARCHAR(200) DEFAULT ''", "lora_local": "TEXT DEFAULT ''",
@@ -72,7 +73,7 @@ _NEW_COLUMNS = {
     "speakers": {"gender": "VARCHAR(10) DEFAULT ''", "voices": "JSON"},
     "lines": {"emotion": "TEXT DEFAULT ''"},
     "locations": {"ambience": "TEXT DEFAULT ''", "ambience_asset_id": "INTEGER"},
-    "episodes": {"music_plan": "JSON"},
+    "episodes": {"music_plan": "JSON", "directed": "BOOLEAN DEFAULT FALSE"},
 }
 
 

@@ -107,3 +107,8 @@ button.danger { background: #5a1d28; border-color: #8a2a3a; color: #ffd0d6; }
 .sheet-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
 .sheet-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 0.85em; }
 img.turnaround { width: 100%; border-radius: 8px; margin-top: 8px; }
+span.ok { color: #8be0a4; }
+table.director { width: 100%; border-collapse: collapse; font-size: 14px; }
+table.director th, table.director td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #2a2f3a; vertical-align: middle; }
+table.director tr.new-scene td { border-top: 2px solid #5b6b8c; }
+table.director td.small { font-size: 12px; }
