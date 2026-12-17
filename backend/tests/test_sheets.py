@@ -16,7 +16,7 @@ class C:
 
 def test_sheet_text():
     t = sheet_text("Yuto", SUGGESTED["Y18"])
-    assert "176 cm tall" in t and "straight, defined nose" in t and "wearing beige" in t
+    assert "180 cm tall" in t and "straight, defined nose" in t and "wearing beige" in t
     d = shot_details([C("Yuto", SUGGESTED["Y18"]), C("Nobody", {})])
     assert "small ears" in d and "wearing beige" not in d and "Nobody" not in d
 
@@ -27,12 +27,12 @@ def test_sheet_flow():
         eid = c.post(f"/api/projects/{p['id']}/import", files={"file": ("p.md", PACK.read_bytes())}).json()["episode_id"]
         chars = {ch["key"]: ch for ch in c.get(f"/api/projects/{p['id']}").json()["characters"]}
         y = chars["Y18"]
-        assert y["sheet"]["height_cm"] == "176"  # filled by itself on import
+        assert y["sheet"]["height_cm"] == "180"  # filled by itself on import
         r = c.post(f"/api/characters/{y['id']}/suggest-sheet").json()
-        assert r["sheet"]["height_cm"] == "176" and not r["approved"]
+        assert r["sheet"]["height_cm"] == "180" and not r["approved"]
         c.patch(f"/api/characters/{y['id']}", json={"approved": True})
-        r = c.patch(f"/api/characters/{y['id']}", json={"sheet": {**r["sheet"], "height_cm": "180"}}).json()
-        assert r["sheet"]["height_cm"] == "180" and not r["approved"]  # a changed sheet needs a new OK
+        r = c.patch(f"/api/characters/{y['id']}", json={"sheet": {**r["sheet"], "height_cm": "178"}}).json()
+        assert r["sheet"]["height_cm"] == "178" and not r["approved"]  # a changed sheet needs a new OK
         assert chars["STRANGER"]["sheet"]["outfit"].startswith("long charcoal")  # filled by itself on import
         assert c.post(f"/api/characters/{y['id']}/turnaround").status_code == 400  # no master yet
         c.post(f"/api/characters/{y['id']}/generate-master")
@@ -46,7 +46,7 @@ def test_sheet_flow():
         shot = next(s for s in ep["shots"] if "Y18" in (s.get("refs") or []))
         c.post(f"/api/shots/{shot['id']}/images")
         assets = c.get(f"/api/shots/{shot['id']}/assets").json()
-        assert "180 cm tall" in assets[0]["meta"]["prompt"]
+        assert "178 cm tall" in assets[0]["meta"]["prompt"]
 
 
 def test_colour_chart_and_expressions():

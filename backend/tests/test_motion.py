@@ -116,7 +116,7 @@ def test_donghua_look_replaces_cartoon_style():
             "style, Unreal Engine look, smooth stylized 3D skin, volumetric cinematic lighting, not real photo")
     p = compose_image_prompt(Project(name="x", style_suffix="", look="donghua"), shot)
     assert p.startswith("Yuto at 30 asleep on a night train, wide shot,")
-    assert "stylized" not in p and "realistic human proportions" in p
+    assert "stylized" not in p and "ideal human proportions" in p
     assert compose_image_prompt(Project(name="x", style_suffix="", look=""), shot) == shot
     g, _ = qwen_edit_graph("p", ["a.png"], 1664, 928, negative="pixar style")
     assert g["enc_neg"]["inputs"]["prompt"] == "pixar style"

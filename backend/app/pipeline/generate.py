@@ -16,7 +16,7 @@ from ..models import Asset, Character, Project, Shot
 from ..runtime import runtime_value
 from .backends import mock
 from .looks import get_look, strip_pack_style
-from .sheets import sheet_text, shot_details
+from .sheets import extra_negative, hidden_face, sheet_text, shot_details
 from .quality import check_clip, check_image
 from .backends.comfyui import ComfyClient
 from .backends.workflows import (ACTION_NEGATIVE, STATIC_NEGATIVE, WAN_NEGATIVE, fill_custom, flux2_klein_graph, load_custom,
@@ -205,7 +205,8 @@ def has_placeholder_images(db: Session, shot: Shot) -> bool:
 
 def generate_image(db: Session, project: Project, prompt: str, ref_paths: list[Path], folder: str,
                    seed: int | None, label: str, on_tick=None, ref_labels: list[str] | None = None,
-                   scene_ref: Path | None = None, characters: list[Character] | None = None) -> str:
+                   scene_ref: Path | None = None, characters: list[Character] | None = None,
+                   avoid: str = "", best: bool = False) -> str:
     """Make one picture and return its relative path.
 
     scene_ref: an earlier picture of the same shot. The new picture copies its place, light, people
@@ -255,9 +256,11 @@ def generate_image(db: Session, project: Project, prompt: str, ref_paths: list[P
             used = {f for f, _ in loras}
             tags = [f"{trigger_for(c)} is {c.name}" for c in characters if c.lora_file in used]
             prompt = f"{'; '.join(tags)}. {prompt}"
+        avoid = ", ".join(x for x in (avoid, extra_negative(characters or [])) if x)
+        negative = ", ".join(x for x in ((look["negative"] if look else ""), avoid) if x)
         graph, out_node = qwen_edit_graph(prompt, names, width, height, s.qwen_steps, seed,
-                                          fast=image_model(db) == "qwen_fast", upscale_to=up,
-                                          negative=look["negative"] if look else "", loras=loras)
+                                          fast=image_model(db) == "qwen_fast" and not best, upscale_to=up,
+                                          negative=negative, loras=loras)
     else:
         graph, out_node = flux2_klein_graph(prompt, names, width, height, s.image_steps, seed,
                                             low_vram=is_low_vram(db), upscale_to=up)
@@ -439,7 +442,9 @@ def shot_images(db: Session, shot: Shot, count: int = 2, seed: int | None = None
             "Upload or generate it on the Characters page first."
         )
     refs = _master_paths(chars, db)
-    masters_only = list(refs)
+    shown = [c for c in chars if not hidden_face(c.sheet)]
+    masters_only = _master_paths(shown, db)
+    hide = bool(chars) and not shown  # only hidden-face characters: no face may show
     ref_labels = [c.name for c in chars if c.master_asset_id and db.get(Asset, c.master_asset_id)]
     if len(chars) == 1 and chars[0].expressions_asset_id and len(refs) == 1:
         # One character: also show the model their expression sheet (same face in every emotion)
@@ -468,7 +473,7 @@ def shot_images(db: Session, shot: Shot, count: int = 2, seed: int | None = None
             db, lambda seed_: generate_image(db, project, p, refs, f"projects/{project.id}/ep{ep.number}/shots",
                                              seed_, f"Shot {shot.number} · {label}", on_tick, ref_labels=ref_labels,
                                              scene_ref=first if i > 0 else None, characters=chars),
-            lambda path: check_image(path, masters_only), sd, get_settings().picture_retries)
+            lambda path: check_image(path, masters_only, hide_face=hide), sd, get_settings().picture_retries)
         if i == 0:
             first = storage.abs_path(rel)
         a = Asset(project_id=project.id, kind="image", path=rel, shot_id=shot.id,
@@ -537,29 +542,41 @@ EXPRESSIONS = ("neutral", "happy smiling", "laughing", "sad with teary eyes", "a
 
 def character_expressions(db: Session, character: Character, seed: int | None = None, on_tick=None) -> int:
     """An expression sheet like a studio's: the same face in eight expressions, built from the master.
-    Used as an extra reference for shots with this character alone, so emotions never change the face."""
+    Each expression is its own picture made from the master (and face-checked against it), then the
+    eight are tiled into a clean labelled grid. Used as an extra reference for shots with this
+    character alone, so emotions never change the face."""
     project = character.project
     master = db.get(Asset, character.master_asset_id) if character.master_asset_id else None
     if master is None:
         raise UserFacingError(f"{character.name} has no master picture yet.")
-    sheet = sheet_text(character.name, character.sheet, with_outfit=False)
-    prompt = compose_image_prompt(
-        project,
-        "Character expression sheet of the exact same person as picture 1: a grid of eight head-and-shoulders "
-        "portraits, two rows of four, same face, hair, eyes, marks and accessories in every portrait, front view, "
-        f"expressions from left to right: {', '.join(EXPRESSIONS)}. Plain light grey background, even studio "
-        "lighting, no text, no labels",
-        f"Exact character details: {sheet}" if sheet else "",
-    )
+    master_path = storage.abs_path(master.path)
+    sheet = sheet_text(character.name, character.sheet)
+    avoid = extra_negative([character])
+    hidden = hidden_face(character.sheet)
     seed = seed if seed is not None else random.randint(1, 2**30)
-    rel, seed, qc = _best_of(db, lambda sd: generate_image(db, project, prompt, [storage.abs_path(master.path)],
-                                                           f"projects/{project.id}/characters", sd,
-                                                           f"{character.name} expressions", on_tick,
-                                                           ref_labels=[character.name]),
-                             check_image, seed, get_settings().picture_retries)
+    cells, metas = [], []
+    for i, expr in enumerate(EXPRESSIONS):
+        prompt = compose_image_prompt(
+            project,
+            f"Head-and-shoulders portrait of the exact same single person as picture 1, {expr} expression. "
+            "Same face, age, hair, glasses, skin marks and the same outfit as picture 1, nothing added or "
+            "removed. Only this one person, centred, facing the camera, plain light grey background, even "
+            "studio lighting, no text",
+            f"Exact character details: {sheet}" if sheet else "",
+        )
+        rel, sd, qc = _best_of(db, lambda sd, p=prompt, e=expr: generate_image(
+                                   db, project, p, [master_path], f"projects/{project.id}/characters/cells", sd,
+                                   f"{character.name} {e}", on_tick, ref_labels=[character.name], avoid=avoid,
+                                   best=True),
+                               lambda path: check_image(path, None if hidden else [master_path], hide_face=hidden),
+                               seed + i * 101, 1)
+        cells.append((expr, storage.abs_path(rel)))
+        metas.append({"expression": expr, "path": rel, "seed": sd, **({"quality": qc} if qc else {})})
+    rel, out = storage.new_path(f"projects/{project.id}/characters", ".png")
+    tile_grid(cells, out)
     a = Asset(project_id=project.id, kind="expressions", path=rel,
-              meta={"prompt": prompt, "character_id": character.id, "from_master": master.id, "seed": seed,
-                    "backend": runtime_value(db, "gen_backend"), **({"quality": qc} if qc else {})})
+              meta={"character_id": character.id, "from_master": master.id, "seed": seed, "cells": metas,
+                    "backend": runtime_value(db, "gen_backend")})
     db.add(a)
     db.flush()
     character.expressions_asset_id = a.id
@@ -567,31 +584,86 @@ def character_expressions(db: Session, character: Character, seed: int | None = 
     return a.id
 
 
+def tile_grid(cells: list[tuple[str, Path]], out: Path, cols: int = 4, cw: int = 384, ch: int = 480) -> None:
+    """Crop each picture to a centred portrait and lay them out in rows with a label under each."""
+    from PIL import Image, ImageDraw, ImageFont
+
+    label_h, gap = 40, 8
+    rows = (len(cells) + cols - 1) // cols
+    sheet = Image.new("RGB", (cols * cw + (cols + 1) * gap, rows * (ch + label_h) + (rows + 1) * gap),
+                      (214, 216, 220))
+    draw = ImageDraw.Draw(sheet)
+    try:
+        font = ImageFont.load_default(size=22)
+    except TypeError:  # older Pillow
+        font = ImageFont.load_default()
+    for n, (label, path) in enumerate(cells):
+        with Image.open(path) as im:
+            im = im.convert("RGB")
+            w, h = im.size
+            tw = min(w, int(h * cw / ch))  # a portrait slice from the middle of a wide picture
+            th = min(h, int(tw * ch / cw))
+            left, top = (w - tw) // 2, max(0, int((h - th) * (0.2 if ch < 600 else 0.5)))
+            im = im.crop((left, top, left + tw, top + th)).resize((cw, ch), Image.LANCZOS)
+        r, c = divmod(n, cols)
+        x, y = gap + c * (cw + gap), gap + r * (ch + label_h + gap)
+        sheet.paste(im, (x, y))
+        text = label.split(" with ")[0].split(" and ")[0].capitalize()
+        tw_ = draw.textlength(text, font=font)
+        draw.text((x + (cw - tw_) / 2, y + ch + 8), text, fill=(40, 42, 46), font=font)
+    sheet.save(out)
+
+
+TURN_VIEWS = (
+    ("Front", "full-body front view, standing straight facing the camera, arms relaxed at the sides, whole "
+              "figure from head to shoes visible"),
+    ("Side", "full-body side profile view, the body turned 90 degrees to the left so only the left side and the "
+             "profile of the head are seen, whole figure from head to shoes visible"),
+    ("Back", "full-body back view, the person turned away from the camera so only the back of the head, the "
+             "back and the heels are seen, face not visible, whole figure from head to shoes visible"),
+    ("Face", "large detailed close-up of the head and face, front view"),
+)
+
+
 def character_turnaround(db: Session, character: Character, seed: int | None = None, on_tick=None) -> int:
-    """One picture with the character from the front, side and back plus a face close-up, built from
-    the master picture. For checking every detail before approving, and for the face training."""
+    """A studio turnaround: front, side and back views plus a face close-up of the same person, each made
+    as its own picture from the master (one person per picture, so the views really differ), then laid
+    side by side with labels. For checking every detail before approving, and for the face training."""
     project = character.project
     master = db.get(Asset, character.master_asset_id) if character.master_asset_id else None
     if master is None:
         raise UserFacingError(f"{character.name} has no master picture yet.")
+    master_path = storage.abs_path(master.path)
     sheet = sheet_text(character.name, character.sheet)
-    prompt = compose_image_prompt(
-        project,
-        "Character turnaround reference sheet of the exact same person as picture 1, same face, hair, body, "
-        "outfit and accessories: four views side by side on one plain light grey background, from left to right "
-        "a full-body front view, a full-body left side view, a full-body back view, and a large detailed "
-        "close-up of the face. Even studio lighting, no text, no labels",
-        f"Exact character details: {sheet}" if sheet else "",
-    )
+    avoid = extra_negative([character])
+    hidden = hidden_face(character.sheet)
     seed = seed if seed is not None else random.randint(1, 2**30)
-    rel, seed, qc = _best_of(db, lambda sd: generate_image(db, project, prompt, [storage.abs_path(master.path)],
-                                                           f"projects/{project.id}/characters", sd,
-                                                           f"{character.name} turnaround", on_tick,
-                                                           ref_labels=[character.name]),
-                             check_image, seed, get_settings().picture_retries)
+    cells, metas = [], []
+    for i, (label, view) in enumerate(TURN_VIEWS):
+        if hidden and label == "Face":
+            view = "close-up of the head and shoulders, the face hidden in deep shadow, only the chin and mouth lit"
+        prompt = compose_image_prompt(
+            project,
+            f"Character reference picture of the exact same single person as picture 1: {view}. Same face, "
+            "hair, body, outfit and accessories as picture 1. Only this one person, plain light grey studio "
+            "background, even studio lighting, no text",
+            f"Exact character details: {sheet}" if sheet else "",
+        )
+        face_view = label in ("Front", "Face") and not hidden
+        rel, sd, qc = _best_of(db, lambda sd, p=prompt, lb=label: generate_image(
+                                   db, project, p, [master_path], f"projects/{project.id}/characters/cells", sd,
+                                   f"{character.name} {lb.lower()} view", on_tick, ref_labels=[character.name],
+                                   avoid=avoid + (", face, eyes, looking at the camera" if lb == "Back" else ""), best=True),
+                               lambda path, f=face_view, lb=label: check_image(
+                                   path, [master_path] if f else None, hide_face=hidden and lb != "Back"),
+                               seed + i * 101, 1)
+        cells.append((label, storage.abs_path(rel)))
+        metas.append({"view": label, "path": rel, "seed": sd, **({"quality": qc} if qc else {})})
+    rel, out = storage.new_path(f"projects/{project.id}/characters", ".png")
+    tile_grid(cells, out, cols=4, cw=384, ch=704)
     a = Asset(project_id=project.id, kind="turnaround", path=rel,
-              meta={"prompt": prompt, "character_id": character.id, "from_master": master.id, "seed": seed,
-                    "backend": runtime_value(db, "gen_backend"), **({"quality": qc} if qc else {})})
+              meta={"character_id": character.id, "from_master": master.id, "seed": seed, "cells": metas,
+                    "backend": runtime_value(db, "gen_backend")})
     db.add(a)
     db.flush()
     character.turnaround_asset_id = a.id
@@ -613,8 +685,9 @@ def character_master(db: Session, character: Character, seed: int | None = None,
     )
     seed = seed if seed is not None else random.randint(1, 2**30)
     rel, seed, qc = _best_of(db, lambda sd: generate_image(db, project, prompt, [], f"projects/{project.id}/characters",
-                                                           sd, f"{character.name} master", on_tick),
-                             check_image, seed, get_settings().picture_retries)
+                                                           sd, f"{character.name} master", on_tick,
+                                                           avoid=extra_negative([character]), best=True),
+                             lambda path: check_image(path, hide_face=hidden_face(character.sheet)), seed, get_settings().picture_retries)
     a = Asset(project_id=project.id, kind="master", path=rel, meta={"prompt": prompt, "character_id": character.id,
                                                                  "backend": runtime_value(db, "gen_backend"),
                                                                  "seed": seed, **({"quality": qc} if qc else {})})

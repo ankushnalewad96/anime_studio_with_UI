@@ -1,0 +1,27 @@
+from types import SimpleNamespace
+
+from PIL import Image
+
+from app.pipeline.generate import EXPRESSIONS, tile_grid
+from app.pipeline.sheets import extra_negative, fill_missing, identity_text
+
+
+def test_tile_grid_makes_a_clean_grid(tmp_path):
+    cells = []
+    for i, e in enumerate(EXPRESSIONS):
+        p = tmp_path / f"{i}.png"
+        Image.new("RGB", (1328, 752), (i * 30, 100, 150)).save(p)
+        cells.append((e, p))
+    out = tmp_path / "grid.png"
+    tile_grid(cells, out)
+    with Image.open(out) as im:
+        assert im.size == (4 * 384 + 5 * 8, 2 * (480 + 40) + 3 * 8)
+
+
+def test_old_stubble_suggestion_is_replaced():
+    c = SimpleNamespace(key="Y18", sheet={"facial_hair": "light stubble on the jaw", "hair": "my own hair"})
+    assert fill_missing([c])
+    assert "clean-shaven" in c.sheet["facial_hair"]
+    assert c.sheet["hair"] == "my own hair"  # the user's own text stays
+    assert "stubble" in extra_negative([c])
+    assert "youthful 18-year-old face" in identity_text(c.sheet)

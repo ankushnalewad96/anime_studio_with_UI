@@ -130,7 +130,7 @@ def face_similarity(path: Path, master: Path) -> float | None:
 # ---------------------------------------------------------------------------
 # Pictures and clips
 # ---------------------------------------------------------------------------
-def check_image(path: Path, masters: list[Path] | None = None) -> Check:
+def check_image(path: Path, masters: list[Path] | None = None, hide_face: bool = False) -> Check:
     c = Check()
     with Image.open(path) as im:
         a = _gray(im)
@@ -150,6 +150,8 @@ def check_image(path: Path, masters: list[Path] | None = None) -> Check:
             c.score += sim
             if sim < FACE_MIN:
                 c.fail("face does not match the character", 0.5)
+    if c.ok and hide_face and face_features(path):
+        c.fail("the face should stay hidden in shadow", 0.5)
     return c
 
 
