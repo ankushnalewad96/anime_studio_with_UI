@@ -1060,19 +1060,25 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
   const [voiceUrl, setVoiceUrl] = useState("");
   const [voicePassword, setVoicePassword] = useState("");
   const [checking, setChecking] = useState(false);
+  // The form shows your SAVED settings, read first and instantly. Until they are read, the form is hidden
+  // and Save is off, so pressing Save can never write the default values over your settings.
+  const [loaded, setLoaded] = useState(false);
+  const yes = (v: unknown, d = true) => (v === undefined || v === null || v === "" ? d : ["true", "1", "yes", "on", true, 1].includes(v as never));
   const load = useCallback(async () => {
     setChecking(true);
     try {
-      const i = await api.get<SystemInfo>("/system");
-      setInfo(i); setBackend(i.gen_backend); setUrls(i.comfyui_urls); setVideoUrls(i.comfyui_video_urls);
-      setClipMode(i.clip_mode); setLowVram(i.low_vram); setVideoModel(i.video_model ?? "5b");
-      setImageModel(i.image_model ?? "klein4b"); setUpscale(i.upscale ?? true); setClipHd(i.clip_hd ?? true); setAutoCheck(i.auto_check ?? true); setAutoTrain(i.auto_train ?? true); setTakes(i.clip_takes ?? 1);
-      setFaceTakes(i.face_takes ?? 3); setAutoFix(i.auto_fix ?? true); setAutoSound(i.auto_sound ?? true); setAutoLips(i.auto_lipsync ?? true); setAutoDirector(i.auto_director ?? true); setExtend(i.extend_clips ?? true);
-      setSmooth(i.smooth_motion ?? true); setPrice(i.gpu_price_per_hour ?? 0.74); setVoiceUrl(i.voice_url ?? "");
+      const v = await api.get<Record<string, unknown>>("/system/settings");
+      setBackend(String(v.gen_backend || "mock")); setUrls(String(v.comfyui_urls ?? "")); setVideoUrls(String(v.comfyui_video_urls ?? ""));
+      setClipMode(v.clip_mode === "zoom" ? "zoom" : "ai"); setLowVram(yes(v.low_vram, false)); setVideoModel(String(v.video_model || "5b"));
+      setImageModel(String(v.image_model || "klein4b")); setUpscale(yes(v.upscale)); setClipHd(yes(v.clip_hd)); setAutoCheck(yes(v.auto_check)); setAutoTrain(yes(v.auto_train)); setTakes(Number(v.clip_takes) || 1);
+      setFaceTakes(Number(v.face_takes) || 3); setAutoFix(yes(v.auto_fix)); setAutoSound(yes(v.auto_sound)); setAutoLips(yes(v.auto_lipsync)); setAutoDirector(yes(v.auto_director)); setExtend(yes(v.extend_clips));
+      setSmooth(yes(v.smooth_motion)); setPrice(Number(v.gpu_price_per_hour) || 0.74); setVoiceUrl(String(v.voice_url ?? ""));
+      setLoaded(true);
+      setInfo(await api.get<SystemInfo>("/system"));  // the slower part: checks the GPU and voice servers
     } catch (e) { notify(e); } finally { setChecking(false); }
   }, [notify]);
   useEffect(() => { load(); }, [load]);
-  const save = () => api.put("/system/settings", {
+  const save = () => loaded && api.put("/system/settings", {
     gen_backend: backend, comfyui_urls: urls, comfyui_video_urls: videoUrls, clip_mode: clipMode, low_vram: lowVram,
     video_model: videoModel, image_model: imageModel, upscale, clip_hd: clipHd, auto_check: autoCheck, auto_train: autoTrain, clip_takes: takes, face_takes: faceTakes, auto_fix: autoFix, auto_sound: autoSound, auto_lipsync: autoLips, auto_director: autoDirector, extend_clips: extend, smooth_motion: smooth, gpu_price_per_hour: price, voice_url: voiceUrl,
     ...(voicePassword ? { voice_password: voicePassword } : {}),
@@ -1083,6 +1089,7 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
   const clearPassword = (key: string) => api.put("/system/settings", { [key]: "" }).then(load).catch(notify);
   const presetRunpod = () => { setBackend("comfyui"); setClipMode("ai"); setVideoModel("14b_smart"); setClipHd(true); setImageModel("qwen"); };
   const preset6gb = () => { setBackend("comfyui"); setLowVram(true); setClipMode("zoom"); setVideoUrls(""); };
+  if (!loaded) return <div className="page"><h1>Settings</h1><p className="muted">Loading your saved settings…</p></div>;
   return (
     <div className="page">
       <h1>Settings</h1>
@@ -1191,7 +1198,7 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
           </div>
         )}
       </div>
-      <div className="row gap"><button className="primary" onClick={save}>Save and check</button>
+      <div className="row gap"><button className="primary" disabled={!loaded} onClick={save}>Save and check</button>
         <button onClick={load} disabled={checking}>{checking ? "Checking…" : "Check again"}</button></div>
       {info && (
         <div className="card stack">

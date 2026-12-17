@@ -111,3 +111,16 @@ def test_upright_pictures_are_not_cropped_to_16_9(monkeypatch):
     w, h = generate.upscale_size(None, generate.TURN_SIZE)
     assert h > w and abs(w / h - 768 / 1344) < 0.01  # same upright shape, only bigger
     assert generate.upscale_size(None, (1664, 928)) == (1920, 1080)  # 16:9 shots still fill the video
+
+
+def test_saved_settings_are_read_back_instantly():
+    with TestClient(app) as c:
+        c.put("/api/system/settings", json={"image_model": "qwen", "video_model": "14b_smart",
+                                            "voice_url": "https://pod-8000.example"})
+        try:
+            v = c.get("/api/system/settings").json()
+            assert v["image_model"] == "qwen" and v["video_model"] == "14b_smart"
+            assert v["voice_url"] == "https://pod-8000.example"
+            assert v["comfyui_password"] in (True, False)  # passwords are never sent back
+        finally:
+            c.put("/api/system/settings", json={"image_model": "klein4b", "video_model": "5b", "voice_url": None})

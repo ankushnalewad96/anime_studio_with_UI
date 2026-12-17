@@ -178,6 +178,16 @@ class SettingsIn(BaseModel):
     voice_password: str | None = None
 
 
+def _saved_settings(db: Session) -> dict:
+    return {k: (bool(runtime_value(db, k)) if k in SECRET else runtime_value(db, k)) for k in EDITABLE}
+
+
+@router.get("/system/settings")
+def get_saved_settings(db: Session = Depends(get_db)):
+    """Your saved settings only (instant: nothing is checked), so the Settings page can show them at once."""
+    return _saved_settings(db)
+
+
 @router.put("/system/settings")
 def update_settings(body: SettingsIn, db: Session = Depends(get_db)):
     for k in EDITABLE:
@@ -198,7 +208,7 @@ def update_settings(body: SettingsIn, db: Session = Depends(get_db)):
             if k == "clip_mode" and v not in ("ai", "zoom"):
                 raise HTTPException(400, "clip_mode must be ai or zoom")
             set_runtime_value(db, k, v.strip() if isinstance(v, str) else v)
-    return {k: (bool(runtime_value(db, k)) if k in SECRET else runtime_value(db, k)) for k in EDITABLE}
+    return _saved_settings(db)
 
 
 @router.get("/voices")
