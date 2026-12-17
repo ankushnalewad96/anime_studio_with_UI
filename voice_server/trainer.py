@@ -75,6 +75,16 @@ def make_router(auth, before_training) -> APIRouter:
                 raise HTTPException(503, "The trainer is not installed. Run the voice server setup line again.")
             if len(body.samples) < 6:
                 raise HTTPException(400, "Need at least 6 pictures to train a face")
+            # The first training downloads the full Qwen picture model (about 58 GB) into the cache
+            cached = any((Path(os.environ.get("HF_HOME", "/workspace/hf-cache")) / "hub").glob(
+                "models--" + BASE_MODEL.replace("/", "--")))
+            free = disk_free_gb(TRAIN_DIR.parent) or 0
+            need = 10 if cached else 70
+            if free < need:
+                raise HTTPException(507, f"Not enough room on the pod to train a face: {free:.0f} GB free, about "
+                                         f"{need} GB needed (the first training downloads the 58 GB Qwen model). "
+                                         "Make the network volume bigger in RunPod Storage, or untick face "
+                                         "training in Settings.")
             shutil.rmtree(d, ignore_errors=True)
             (d / "targets").mkdir(parents=True)
             (d / "control").mkdir()
