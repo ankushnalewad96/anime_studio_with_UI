@@ -483,9 +483,18 @@ def shot_images(db: Session, shot: Shot, count: int = 2, seed: int | None = None
         if ex and (ex.meta or {}).get("from_master") == chars[0].master_asset_id:
             refs.append(storage.abs_path(ex.path))
             ref_labels.append(f"{chars[0].name}'s expression sheet")
+    from .locations import location_of
+
+    loc = location_of(db, shot)  # the place's fixed look, and its empty plate picture for wider shots
+    plate = db.get(Asset, loc.plate_asset_id) if loc and loc.plate_asset_id else None
+    if plate and len(refs) < 3 and not re.search(r"close-?up|portrait", shot.prompt or "", re.I):
+        refs.append(storage.abs_path(plate.path))
+        ref_labels.append(f"the place, {loc.name} (use its layout, furniture, colours and light)")
     action = is_action(shot)
     extra = f", {IMAGE_ACTION}" if action else ""
     details = shot_details(chars)  # every character's locked face and body, in every picture
+    if loc:
+        details = ", ".join(x for x in (details, f"Location, always the same: {loc.name}, {loc.description}") if x)
     prompt = compose_image_prompt(project, shot.prompt.strip().rstrip(", .") + extra, details)
     end_prompt = (compose_image_prompt(project, shot.end_prompt.strip().rstrip(", .") + extra, details)
                   if (shot.end_prompt or "").strip() else "")
@@ -815,6 +824,29 @@ def character_master(db: Session, character: Character, seed: int | None = None,
     character.lora_status = ""  # and a new trained face
     db.commit()
     return best.id
+
+
+def location_plate(db: Session, loc, seed: int | None = None, on_tick=None) -> int:
+    """The empty place (no people), made once and used as the background reference for its shots."""
+    project = loc.project
+    prompt = compose_image_prompt(
+        project,
+        f"Background plate of {loc.name}: {loc.description}. Completely empty, no people, wide establishing "
+        "shot at eye level, everything sharp and clearly visible",
+    )
+    seed = seed if seed is not None else random.randint(1, 2**30)
+    rel, seed, qc = _best_of(db, lambda sd: generate_image(db, project, prompt, [], f"projects/{project.id}/locations",
+                                                           sd, f"{loc.name} plate", on_tick, best=True,
+                                                           avoid="people, person, man, woman, crowd, character"),
+                             check_image, seed, 1)
+    a = Asset(project_id=project.id, kind="location", path=rel,
+              meta={"prompt": prompt, "location_id": loc.id, "seed": seed,
+                    "backend": runtime_value(db, "gen_backend"), **({"quality": qc} if qc else {})})
+    db.add(a)
+    db.flush()
+    loc.plate_asset_id = a.id
+    db.commit()
+    return a.id
 
 
 def younger_self(db: Session, character: Character) -> Character | None:

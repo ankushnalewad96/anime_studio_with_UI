@@ -20,15 +20,16 @@ export type DubRow = {
 };
 export type Project = {
   id: number; name: string; style_suffix: string; video_style: string; look?: string; languages?: string[];
-  characters: Character[]; speakers: Speaker[];
+  characters: Character[]; speakers: Speaker[]; locations?: Location[];
   episodes: { id: number; number: number; title: string; shots: number }[];
 };
+export type Location = { id: number; key: string; name: string; description: string; plate_url: string | null };
 export type Shot = {
   id: number; number: number; scene_number: number; scene_title: string; quote: string; prompt: string;
   refs: string[]; animate: boolean; motion_prompt: string; memory: boolean; overlay_text: string;
   reuse_of: number | null; min_duration: number; notes: string;
   selected_images: number[]; selected_urls: (string | null)[]; placeholder?: boolean;
-  action?: boolean; action_set?: boolean | null; end_prompt?: string;
+  action?: boolean; action_set?: boolean | null; end_prompt?: string; location?: string;
   video_asset_id: number | null; video_url: string | null;
 };
 export type Line = {

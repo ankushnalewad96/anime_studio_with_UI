@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, AppConfig, Asset, Character, Episode, Job, Line, Project, Shot, Short, Speaker, SystemInfo, VoiceOptions, DubRow } from "./api";
+import { api, AppConfig, Asset, Character, Episode, Job, Line, Location, Project, Shot, Short, Speaker, SystemInfo, VoiceOptions, DubRow } from "./api";
 
 // ---------------------------------------------------------------------------
 // Tiny hash router: #/  #/project/1  #/episode/2  #/settings
@@ -117,7 +117,7 @@ function ProjectPage({ id, go, notify, jobs }: { id: number; go: (s: string) => 
   const load = useCallback(() => api.get<Project>(`/projects/${id}`).then(setP).catch(notify), [id, notify]);
   useEffect(() => { load(); api.get<string[]>("/voices").then(setVoices).catch(() => {}); }, [load]);
   // reload when a master-picture job finishes
-  const doneCount = jobs.jobs.filter((j) => j.type === "character_master" && j.status === "done").length;
+  const doneCount = jobs.jobs.filter((j) => (j.type === "character_master" || j.type === "location_plate") && j.status === "done").length;
   useEffect(() => { load(); }, [doneCount, load]);
 
   if (!p) return <div className="page">Loading…</div>;
@@ -135,6 +135,21 @@ function ProjectPage({ id, go, notify, jobs }: { id: number; go: (s: string) => 
           {p.characters.map((c) => <CharacterCard key={c.id} c={c} reload={load} notify={notify} jobs={jobs} />)}
         </div>
         <AddCharacter projectId={p.id} reload={load} notify={notify} />
+      </section>
+
+      <section>
+        <h2>1b · Locations</h2>
+        <p className="muted">
+          <b>What this does:</b> every place in your story (the dorm room, the train, the auditorium…) gets one fixed
+          description and one empty picture of it, with no people. Every shot in that place uses this picture as its
+          background reference, so the same room looks the same in every shot. Places are found in your shot
+          descriptions by themselves. <b>Button:</b> “Make picture” (the one-click episode makes missing ones by itself).
+          <b> Cost:</b> one picture per place, made once (about 1 minute of GPU, roughly 1 cent).
+        </p>
+        <div className="cards">
+          {(p.locations || []).map((loc) => <LocationCard key={loc.id} loc={loc} reload={load} notify={notify} jobs={jobs} />)}
+        </div>
+        <AddLocation projectId={p.id} reload={load} notify={notify} />
       </section>
 
       <section>
@@ -160,6 +175,49 @@ function ProjectPage({ id, go, notify, jobs }: { id: number; go: (s: string) => 
         <h2>Look of the series</h2>
         <StyleEditor p={p} reload={load} notify={notify} />
       </section>
+    </div>
+  );
+}
+
+function LocationCard({ loc, reload, notify, jobs }: { loc: Location; reload: () => void; notify: (e: unknown) => void; jobs: JobsCtx }) {
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState(loc.name);
+  const [desc, setDesc] = useState(loc.description);
+  useEffect(() => { setName(loc.name); setDesc(loc.description); }, [loc]);
+  const busy = jobs.jobs.some((j) => j.type === "location_plate" && j.params?.location_id === loc.id && (j.status === "queued" || j.status === "running"));
+  return (
+    <div className="card char-card">
+      <div className="thumb">{loc.plate_url ? <img src={loc.plate_url} alt={loc.name} /> : <div className="empty">No picture yet</div>}</div>
+      <h3>{loc.name} <span className="chip">{loc.key}</span></h3>
+      <div className="row gap wrap">
+        <button disabled={busy} title="Make the empty picture of this place (no people)"
+          onClick={() => api.post(`/locations/${loc.id}/plate`).then(jobs.refresh).catch(notify)}>
+          {busy ? "Making…" : loc.plate_url ? "Make again" : "Make picture"}</button>
+        <button className="ghost" onClick={() => setOpen(!open)}>{open ? "Close" : "Edit details"}</button>
+      </div>
+      {open && (
+        <div className="stack">
+          <label>Name</label>
+          <input value={name} onChange={(e) => setName(e.target.value)} />
+          <label>How this place always looks (furniture, colours, light). Changing it clears the picture.</label>
+          <textarea rows={4} value={desc} onChange={(e) => setDesc(e.target.value)} />
+          <button className="primary" onClick={() => api.patch(`/locations/${loc.id}`, { name, description: desc })
+            .then(() => { setOpen(false); reload(); }).catch(notify)}>Save</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AddLocation({ projectId, reload, notify }: { projectId: number; reload: () => void; notify: (e: unknown) => void }) {
+  const [name, setName] = useState("");
+  const [desc, setDesc] = useState("");
+  return (
+    <div className="row gap wrap">
+      <input placeholder="New place (e.g. Rooftop)" value={name} onChange={(e) => setName(e.target.value)} />
+      <input placeholder="How it looks" value={desc} onChange={(e) => setDesc(e.target.value)} style={{ minWidth: 320 }} />
+      <button disabled={!name.trim()} onClick={() => api.post(`/projects/${projectId}/locations`, { name, description: desc })
+        .then(() => { setName(""); setDesc(""); reload(); }).catch(notify)}>+ Add place</button>
     </div>
   );
 }
@@ -515,7 +573,7 @@ function EpisodePage({ id, go, notify, jobs }: { id: number; go: (s: string) => 
           <div className="shots">
             {visible.map((s) => (
               <ShotCard key={s.id} shot={s} lines={linesBy.get(s.number) || []} job={jobFor.get(s.id)}
-                        characters={project?.characters || []} reload={load} notify={notify} refreshJobs={jobs.refresh}
+                        characters={project?.characters || []} locations={project?.locations || []} reload={load} notify={notify} refreshJobs={jobs.refresh}
                         zoomClips={zoomClips} />
             ))}
           </div>
@@ -530,8 +588,8 @@ function EpisodePage({ id, go, notify, jobs }: { id: number; go: (s: string) => 
   );
 }
 
-function ShotCard({ shot, lines, job, characters, reload, notify, refreshJobs, zoomClips }: {
-  shot: Shot; lines: Line[]; job?: Job; characters: Character[];
+function ShotCard({ shot, lines, job, characters, locations, reload, notify, refreshJobs, zoomClips }: {
+  shot: Shot; lines: Line[]; job?: Job; characters: Character[]; locations: Location[];
   reload: () => void; notify: (e: unknown) => void; refreshJobs: () => void; zoomClips: boolean;
 }) {
   const [open, setOpen] = useState(false);
@@ -550,7 +608,7 @@ function ShotCard({ shot, lines, job, characters, reload, notify, refreshJobs, z
   const save = () => api.patch(`/shots/${shot.id}`, {
     prompt: form.prompt, refs: form.refs, animate: form.animate, motion_prompt: form.motion_prompt,
     memory: form.memory, overlay_text: form.overlay_text,
-    action: form.action_set ?? null, end_prompt: form.end_prompt ?? "",
+    action: form.action_set ?? null, end_prompt: form.end_prompt ?? "", location: form.location ?? "",
   }).then(reload).catch(notify);
   const run = (path: string) => api.post(path).then(refreshJobs).catch(notify);
 
@@ -639,6 +697,11 @@ function ShotCard({ shot, lines, job, characters, reload, notify, refreshJobs, z
             <label className="check"><input type="checkbox" checked={form.animate} onChange={(e) => setForm({ ...form, animate: e.target.checked })} /> Animate this shot</label>
             {form.animate && (<><label>Motion prompt</label>
               <textarea rows={2} value={form.motion_prompt} onChange={(e) => setForm({ ...form, motion_prompt: e.target.value })} /></>)}
+            <label>Place (its fixed look and empty picture are used for this shot's background)</label>
+            <select value={form.location ?? ""} onChange={(e) => setForm({ ...form, location: e.target.value })}>
+              <option value="">No fixed place</option>
+              {locations.map((l) => <option key={l.key} value={l.key}>{l.name}</option>)}
+            </select>
             <label>Fight / action shot</label>
             <select value={form.action_set === true ? "yes" : form.action_set === false ? "no" : "auto"}
               onChange={(e) => setForm({ ...form, action_set: e.target.value === "auto" ? null : e.target.value === "yes" })}>

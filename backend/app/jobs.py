@@ -20,7 +20,7 @@ from .models import Asset, Character, Episode, Job, Line, Short, Shot, Speaker
 log = logging.getLogger(__name__)
 
 GPU_TYPES = {"shot_images", "shot_clip", "character_master", "character_turnaround", "character_expressions",
-             "train_face"}
+             "train_face", "location_plate"}
 
 
 # ---------------------------------------------------------------------------
@@ -209,6 +209,15 @@ def _character_turnaround(db, job, progress, tick):
     ch = db.get(Character, job.params["character_id"])
     progress(0.05, f"Making the front/side/back sheet for {ch.name}")
     return {"asset_id": character_turnaround(db, ch, on_tick=tick)}
+
+
+def _location_plate(db, job, progress, tick):
+    from .models import Location
+    from .pipeline.generate import location_plate
+
+    loc = db.get(Location, job.params["location_id"])
+    progress(0.05, f"Making the empty picture of {loc.name}")
+    return {"asset_id": location_plate(db, loc, on_tick=tick)}
 
 
 def _voices(db, job, progress, tick):
@@ -434,6 +443,7 @@ def _produce(db, job, progress, tick):
 
     # Studio model sheets: front/side/back views and an expression sheet for every approved face (once)
     sheet_jobs: list[str] = []
+    loc_done: set[int] = set()
     if real_mode:
         done_ids: set[int] = set()
         for s in shots:
@@ -475,6 +485,22 @@ def _produce(db, job, progress, tick):
                         and c.id not in face_jobs:
                     j = create_job(db, "train_face", {"character_id": c.id}, project_id=ep.project_id)
                     face_jobs[c.id] = j.id
+                    created.append(j.id)
+
+    # Location sheets: one empty picture of every place used, made once, before the shots
+    if real_mode:
+        from .pipeline.locations import fill_locations, location_of
+
+        if fill_locations(db, ep.project):
+            db.commit()
+        for s in shots:
+            loc = None if s.reuse_of else location_of(db, s)
+            if loc and loc.id not in loc_done:
+                loc_done.add(loc.id)
+                plate = db.get(Asset, loc.plate_asset_id) if loc.plate_asset_id else None
+                if plate is None or is_placeholder(db, loc.plate_asset_id):
+                    j = create_job(db, "location_plate", {"location_id": loc.id}, project_id=ep.project_id)
+                    sheet_jobs.append(j.id)
                     created.append(j.id)
 
     for s in shots:
@@ -532,6 +558,7 @@ HANDLERS = {
     "shot_clip": _shot_clip,
     "character_master": _character_master,
     "character_turnaround": _character_turnaround,
+    "location_plate": _location_plate,
     "train_face": _train_face,
     "character_expressions": _character_expressions,
     "voices": _voices,

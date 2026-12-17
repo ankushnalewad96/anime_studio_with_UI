@@ -69,8 +69,14 @@ def project(db: Session, p: Project, full: bool = True) -> dict:
     if full:
         d["characters"] = [character(db, c) for c in p.characters]
         d["speakers"] = [speaker(s) for s in p.speakers]
+        d["locations"] = [location(db, loc) for loc in p.locations]
         d["episodes"] = [{"id": e.id, "number": e.number, "title": e.title, "shots": len(e.shots)} for e in p.episodes]
     return d
+
+
+def location(db: Session, loc) -> dict:
+    return {"id": loc.id, "key": loc.key, "name": loc.name, "description": loc.description,
+            "plate_url": _asset_url(db, loc.plate_asset_id)}
 
 
 def shot(db: Session, s: Shot) -> dict:
@@ -83,6 +89,7 @@ def shot(db: Session, s: Shot) -> dict:
         "selected_urls": [_asset_url(db, i) for i in (s.selected_images or [])],
         "placeholder": has_placeholder_images(db, s),
         "action": _is_action(s), "action_set": s.action, "end_prompt": s.end_prompt or "",
+        "location": "" if s.location in (None, "-") else s.location,
         "video_asset_id": s.video_asset_id, "video_url": _asset_url(db, s.video_asset_id),
     }
 

@@ -13,7 +13,7 @@ from .config import get_settings
 from .db import get_db
 from .jobs import cancel_jobs, create_job, run_job
 from .pipeline.looks import LOOKS
-from .models import Asset, Character, Episode, Job, Line, Project, Short, Shot, Speaker
+from .models import Asset, Character, Episode, Job, Line, Location, Project, Short, Shot, Speaker
 from .runtime import EDITABLE, SECRET, runtime_value, set_runtime_value
 from .services import import_pack
 
@@ -229,7 +229,10 @@ def get_project(pid: int, db: Session = Depends(get_db)):
     from .pipeline.sheets import fill_missing
 
     p = _get(db, Project, pid)
-    if fill_missing(p.characters):  # every character always has its full detail sheet
+    from .pipeline.locations import fill_locations
+
+    changed = fill_missing(p.characters)  # every character always has its full detail sheet
+    if fill_locations(db, p) or changed:  # and every shot its place
         db.commit()
     return ser.project(db, p)
 
@@ -324,6 +327,44 @@ def make_turnaround(cid: int, db: Session = Depends(get_db)):
     if not c.master_asset_id:
         raise HTTPException(400, "Make or upload the master picture first")
     return ser.job(create_job(db, "character_turnaround", {"character_id": c.id}, project_id=c.project_id))
+
+
+class LocationIn(BaseModel):
+    key: str | None = None
+    name: str | None = None
+    description: str | None = None
+
+
+@router.post("/projects/{pid}/locations")
+def add_location(pid: int, body: LocationIn, db: Session = Depends(get_db)):
+    p = _get(db, Project, pid)
+    key = (body.key or body.name or "").strip().upper().replace(" ", "_")[:50]
+    if not key or not (body.name or "").strip():
+        raise HTTPException(400, "A location needs a name")
+    if any(loc.key == key for loc in p.locations):
+        raise HTTPException(400, f"There is already a location called {key}")
+    loc = Location(key=key, name=body.name.strip(), description=(body.description or "").strip())
+    p.locations.append(loc)
+    db.commit()
+    return ser.location(db, loc)
+
+
+@router.patch("/locations/{lid}")
+def update_location(lid: int, body: LocationIn, db: Session = Depends(get_db)):
+    loc = _get(db, Location, lid)
+    if body.name is not None and body.name.strip():
+        loc.name = body.name.strip()
+    if body.description is not None and body.description.strip() != loc.description:
+        loc.description = body.description.strip()
+        loc.plate_asset_id = None  # a new look needs a new picture
+    db.commit()
+    return ser.location(db, loc)
+
+
+@router.post("/locations/{lid}/plate")
+def make_plate(lid: int, db: Session = Depends(get_db)):
+    loc = _get(db, Location, lid)
+    return ser.job(create_job(db, "location_plate", {"location_id": loc.id}, project_id=loc.project_id))
 
 
 @router.post("/projects/{pid}/characters")
@@ -518,12 +559,18 @@ class ShotIn(BaseModel):
     video_asset_id: int | None = None
     action: bool | None = None  # send null to go back to "decide from the words"
     end_prompt: str | None = None
+    location: str | None = None  # a location key, or "" for no fixed place
 
 
 @router.patch("/shots/{sid}")
 def update_shot(sid: int, body: ShotIn, db: Session = Depends(get_db)):
     s = _get(db, Shot, sid)
     for k, v in body.model_dump(exclude_unset=True).items():
+        if k == "location":
+            v = (v or "").strip().upper() or "-"
+            known = {loc.key for loc in s.episode.project.locations}
+            if v != "-" and v not in known:
+                raise HTTPException(400, f"location must be one of: {', '.join(sorted(known))} (or empty)")
         setattr(s, k, v)
     db.commit()
     return ser.shot(db, s)

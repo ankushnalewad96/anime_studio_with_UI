@@ -35,6 +35,7 @@ class Project(Base):
     characters: Mapped[list["Character"]] = relationship(back_populates="project", cascade="all, delete-orphan")
     speakers: Mapped[list["Speaker"]] = relationship(back_populates="project", cascade="all, delete-orphan")
     episodes: Mapped[list["Episode"]] = relationship(back_populates="project", cascade="all, delete-orphan")
+    locations: Mapped[list["Location"]] = relationship(back_populates="project", cascade="all, delete-orphan")
 
 
 class Character(Base):
@@ -59,6 +60,19 @@ class Character(Base):
 
     project: Mapped[Project] = relationship(back_populates="characters")
     master_asset: Mapped["Asset | None"] = relationship(foreign_keys=[master_asset_id])
+
+
+class Location(Base):
+    """A place in the series with one fixed look and an empty "plate" picture (no people)."""
+    __tablename__ = "locations"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
+    key: Mapped[str] = mapped_column(String(50))
+    name: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text, default="")
+    plate_asset_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    project: Mapped[Project] = relationship(back_populates="locations")
 
 
 class Speaker(Base):
@@ -115,6 +129,7 @@ class Shot(Base):
     action: Mapped[bool | None] = mapped_column(Boolean, nullable=True, default=None)
     # Optional end pose: picture B shows how the move ends, and the AI clip moves from A to B
     end_prompt: Mapped[str] = mapped_column(Text, default="")
+    location: Mapped[str | None] = mapped_column(String(50), nullable=True, default=None)  # Location.key
     # Chosen pictures (asset ids, shown back to back) and chosen clip
     selected_images: Mapped[list] = mapped_column(JSON, default=list)
     video_asset_id: Mapped[int | None] = mapped_column(ForeignKey("assets.id", ondelete="SET NULL"), nullable=True)

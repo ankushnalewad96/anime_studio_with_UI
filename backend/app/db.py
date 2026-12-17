@@ -64,7 +64,7 @@ def init_db() -> None:
 # Columns added after the first release. create_all() makes new tables but does not
 # change old ones, so add them here (works on SQLite and Postgres).
 _NEW_COLUMNS = {
-    "shots": {"action": "BOOLEAN", "end_prompt": "TEXT DEFAULT ''"},
+    "shots": {"action": "BOOLEAN", "end_prompt": "TEXT DEFAULT ''", "location": "VARCHAR(50)"},
     "projects": {"languages": "JSON", "look": "VARCHAR(30) DEFAULT ''"},
     "characters": {"approved": "BOOLEAN DEFAULT FALSE", "sheet": "JSON", "turnaround_asset_id": "INTEGER", "expressions_asset_id": "INTEGER",
                    "lora_file": "VARCHAR(200) DEFAULT ''", "lora_local": "TEXT DEFAULT ''",

@@ -37,6 +37,10 @@ def import_pack(db: Session, project: Project, text: str, episode_number: int | 
                              text=ln.text, words=[]))
     for sh in pack.shorts:
         ep.shorts.append(Short(title=sh.title, shot_numbers=sh.shot_numbers, end_text=sh.end_text))
+    db.flush()
+    from .pipeline.locations import fill_locations
+
+    fill_locations(db, project)
     db.commit()
     db.refresh(ep)
     return ep
