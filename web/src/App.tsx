@@ -146,6 +146,12 @@ function ProjectPage({ id, go, notify, jobs }: { id: number; go: (s: string) => 
           descriptions by themselves. <b>Button:</b> “Make picture” (the one-click episode makes missing ones by itself).
           <b> Cost:</b> one picture per place, made once (about 1 minute of GPU, roughly 1 cent).
         </p>
+        <div className="row gap wrap">
+          <button className="primary" onClick={() => api.post(`/projects/${p.id}/plates`).then(jobs.refresh).catch(notify)}
+            title="Makes every missing place picture, and remakes the ones made before the no-people fix">Make missing / old place pictures</button>
+          <button onClick={() => confirm("Make every place picture again?") && api.post(`/projects/${p.id}/plates?redo=true`).then(jobs.refresh).catch(notify)}>
+            Make all place pictures again</button>
+        </div>
         <div className="cards">
           {(p.locations || []).map((loc) => <LocationCard key={loc.id} loc={loc} reload={load} notify={notify} jobs={jobs} />)}
         </div>

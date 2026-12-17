@@ -69,3 +69,14 @@ def test_place_pictures_have_no_people(monkeypatch):
     monkeypatch.setattr(generate, "face_features", lambda path: [object()])
     monkeypatch.setattr(generate, "check_image", lambda path: quality.Check())
     assert generate.check_plate(Path("x.png")).problems == ["a person is in the place picture"]
+
+
+def test_old_place_pictures_are_remade(monkeypatch):
+    with TestClient(app) as c:
+        p = c.post("/api/projects", json={"name": "Old plates"}).json()
+        c.post(f"/api/projects/{p['id']}/import", files={"file": ("p.md", PACK.read_bytes())})
+        n = len(c.get(f"/api/projects/{p['id']}").json()["locations"])
+        assert len(c.post(f"/api/projects/{p['id']}/plates").json()) == n  # all missing
+        monkeypatch.setattr(generate, "is_placeholder", lambda db, aid: False)
+        assert c.post(f"/api/projects/{p['id']}/plates").json() == []  # all new: nothing to do
+        assert len(c.post(f"/api/projects/{p['id']}/plates?redo=true").json()) == n

@@ -488,6 +488,17 @@ def make_plate(lid: int, db: Session = Depends(get_db)):
     return ser.job(create_job(db, "location_plate", {"location_id": loc.id}, project_id=loc.project_id))
 
 
+@router.post("/projects/{pid}/plates")
+def make_all_plates(pid: int, redo: bool = False, db: Session = Depends(get_db)):
+    """Place pictures for every location: missing or old ones (or all of them with redo)."""
+    from .pipeline.generate import plate_is_old
+
+    p = _get(db, Project, pid)
+    jobs = [create_job(db, "location_plate", {"location_id": loc.id}, project_id=p.id)
+            for loc in p.locations if redo or plate_is_old(db, loc)]
+    return [ser.job(x) for x in jobs]
+
+
 @router.post("/projects/{pid}/characters")
 def add_character(pid: int, body: CharacterIn, db: Session = Depends(get_db)):
     p = _get(db, Project, pid)

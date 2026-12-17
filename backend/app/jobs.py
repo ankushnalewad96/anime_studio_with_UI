@@ -543,8 +543,9 @@ def _produce(db, job, progress, tick):
             loc = None if s.reuse_of else location_of(db, s)
             if loc and loc.id not in loc_done:
                 loc_done.add(loc.id)
-                plate = db.get(Asset, loc.plate_asset_id) if loc.plate_asset_id else None
-                if plate is None or is_placeholder(db, loc.plate_asset_id):
+                from .pipeline.generate import plate_is_old
+
+                if plate_is_old(db, loc):  # missing, test picture, or made before the no-people fix
                     j = create_job(db, "location_plate", {"location_id": loc.id}, project_id=ep.project_id)
                     sheet_jobs.append(j.id)
                     created.append(j.id)

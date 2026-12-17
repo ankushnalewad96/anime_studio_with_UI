@@ -1040,7 +1040,15 @@ def character_master(db: Session, character: Character, seed: int | None = None,
 
 PLATE_NEGATIVE = ("people, person, man, woman, girl, boy, child, crowd, character, figure, face, portrait, "
                   "silhouette, passenger, pedestrian, mannequin, statue of a person, reflection of a person, "
-                  "hands, body")
+                  "hands, body, hanfu, jewellery, earrings, necklace, hair ornament, "
+                  "text, letters, writing, words, gibberish text, fake characters, chinese characters, kanji, "
+                  "readable signs, captions, watermark, logo")
+PLATE_VERSION = 2  # place pictures made before the no-people fix are made again by the one-click button
+
+
+def plate_is_old(db: Session, loc) -> bool:
+    a = db.get(Asset, loc.plate_asset_id) if loc.plate_asset_id else None
+    return a is None or is_placeholder(db, a.id) or (a.meta or {}).get("plate_v", 1) < PLATE_VERSION
 
 
 def check_plate(path: Path):
@@ -1057,7 +1065,8 @@ def location_plate(db: Session, loc, seed: int | None = None, on_tick=None) -> i
     look = get_look(project)
     # Only the look's place words: the character words (faces, jewellery, embroidered clothes) pulled a person in
     prompt = (f"Empty background plate of {loc.name}: {loc.description}. Completely deserted, nobody there, "
-              "no people, no person, no figure, no face, no silhouette, wide establishing shot at eye level, "
+              "no people, no person, no figure, no face, no silhouette, signs and posters are plain shapes and "
+              "colours with no readable writing, wide establishing shot at eye level, "
               f"everything sharp and clearly visible, {look.get('plate', look['image'])}")
     seed = seed if seed is not None else random.randint(1, 2**30)
     rel, seed, qc = _best_of(db, lambda sd: generate_image(db, project, prompt, [], f"projects/{project.id}/locations",
@@ -1065,7 +1074,7 @@ def location_plate(db: Session, loc, seed: int | None = None, on_tick=None) -> i
                                                            avoid=PLATE_NEGATIVE),
                              check_plate, seed, 2)
     a = Asset(project_id=project.id, kind="location", path=rel,
-              meta={"prompt": prompt, "location_id": loc.id, "seed": seed,
+              meta={"prompt": prompt, "location_id": loc.id, "seed": seed, "plate_v": PLATE_VERSION,
                     "backend": runtime_value(db, "gen_backend"), **({"quality": qc} if qc else {})})
     db.add(a)
     db.flush()
