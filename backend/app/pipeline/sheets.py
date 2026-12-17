@@ -209,6 +209,14 @@ SUGGESTED["STRANGER"] = {
 }
 
 
+# The same person at another age: this character's face is made FROM the other one's approved master
+SAME_PERSON = {"Y30": "Y18"}
+
+
+def same_person_key(key: str) -> str | None:
+    return SAME_PERSON.get((key or "").upper())
+
+
 def suggested_sheet(key: str) -> dict[str, str] | None:
     return SUGGESTED.get((key or "").upper())
 

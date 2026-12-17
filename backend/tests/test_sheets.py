@@ -65,3 +65,24 @@ def test_colour_chart_and_expressions():
         shot = next(s for s in c.get(f"/api/episodes/{eid}").json()["shots"] if s.get("refs") == ["Ayane"])
         c.post(f"/api/shots/{shot['id']}/images")
         assert "violet" in c.get(f"/api/shots/{shot['id']}/assets").json()[0]["meta"]["prompt"]
+
+
+def test_older_self_is_made_from_younger_face():
+    from app.db import SessionLocal
+    from app.models import Asset, Character
+
+    with TestClient(app) as c:
+        p = c.post("/api/projects", json={"name": "Ages"}).json()
+        c.post(f"/api/projects/{p['id']}/import", files={"file": ("p.md", PACK.read_bytes())})
+        chars = {ch["key"]: ch for ch in c.get(f"/api/projects/{p['id']}").json()["characters"]}
+        c.post(f"/api/characters/{chars['Y18']['id']}/generate-master")
+        with SessionLocal() as db:  # pretend the 18-year-old face came from the GPU
+            y18 = db.get(Character, chars["Y18"]["id"])
+            a = db.get(Asset, y18.master_asset_id)
+            a.meta = {**a.meta, "backend": "comfyui"}
+            db.commit()
+        c.post(f"/api/characters/{chars['Y30']['id']}/generate-master")
+        with SessionLocal() as db:
+            y30 = db.get(Character, chars["Y30"]["id"])
+            prompt = db.get(Asset, y30.master_asset_id).meta["prompt"]
+        assert "The exact same person as picture 1, now 12 years older" in prompt

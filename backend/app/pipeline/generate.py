@@ -16,7 +16,7 @@ from ..models import Asset, Character, Project, Shot
 from ..runtime import runtime_value
 from .backends import mock
 from .looks import get_look, strip_pack_style
-from .sheets import extra_negative, hidden_face, sheet_text, shot_details
+from .sheets import extra_negative, hidden_face, same_person_key, sheet_text, shot_details
 from .quality import check_clip, check_image
 from .backends.comfyui import ComfyClient
 from .backends.workflows import (ACTION_NEGATIVE, STATIC_NEGATIVE, WAN_NEGATIVE, fill_custom, flux2_klein_graph, load_custom,
@@ -250,7 +250,7 @@ def generate_image(db: Session, project: Project, prompt: str, ref_paths: list[P
             prompt = (f"{start}{who[0].upper()}{who[1:]}: keep each person's exact face, hair, glasses, marks and "
                       f"outfit from their picture. {prompt}")
         look = get_look(project)
-        from .faces import ensure_angles, ensure_on_pod, trigger_for
+        from .faces import ensure_angles, ensure_on_pod, ready, trigger_for
 
         if angle and on_tick is not None:
             before = getattr(on_tick, "step", "")
@@ -263,10 +263,20 @@ def generate_image(db: Session, project: Project, prompt: str, ref_paths: list[P
         if use_angles:  # the angles LoRA turns the camera around the person in picture 1
             prompt = f"<sks> {angle}. {prompt}"
 
-        loras = ensure_on_pod(db, client, characters or [])
+        lora_chars, borrowed = [], set()
+        for c in characters or []:  # a character without its own trained face may use its younger self's
+            own = c if ready(c) else None
+            sib = None if own else younger_self(db, c)
+            if own:
+                lora_chars.append((c, c))
+            elif sib is not None and ready(sib):
+                lora_chars.append((c, sib))
+                borrowed.add(sib.lora_file)
+        loras = ensure_on_pod(db, client, [src for _, src in lora_chars])
+        loras = [(f, 0.6 if f in borrowed else w) for f, w in loras]  # lighter: same face, different age
         if loras:  # trained faces: name each one by its trigger word
             used = {f for f, _ in loras}
-            tags = [f"{trigger_for(c)} is {c.name}" for c in characters if c.lora_file in used]
+            tags = [f"{trigger_for(src)} is {c.name}" for c, src in lora_chars if src.lora_file in used]
             prompt = f"{'; '.join(tags)}. {prompt}"
         avoid = ", ".join(x for x in (avoid, extra_negative(characters or [])) if x)
         negative = ", ".join(x for x in ((look["negative"] if look else ""), avoid) if x)
@@ -755,6 +765,12 @@ def character_master(db: Session, character: Character, seed: int | None = None,
     sheet = sheet_text(character.name, character.sheet)
     if sheet:  # the locked sheet decides every detail; the pack's older one-line description could contradict it
         desc = character.name
+    base = younger_self(db, character)  # e.g. Yuto at 30 is made from Yuto at 18's face
+    base_path = storage.abs_path(db.get(Asset, base.master_asset_id).path) if base else None
+    if base:
+        desc = (f"The exact same person as picture 1, now {_age_gap(base, character)}: keep his or her exact face "
+                "shape, eyes, eye colour, brows, nose, ears, lips, skin marks, hair colour, hairline and glasses "
+                f"from picture 1, only the age, build, grooming and clothes change as described. {character.name}")
     prompt = compose_image_prompt(
         project,
         f"{desc}, "
@@ -770,10 +786,13 @@ def character_master(db: Session, character: Character, seed: int | None = None,
     tries = []  # several versions, the best is kept and the others stay under "Edit" to pick from
     for t in range(takes):
         _step(on_tick, f"Version {t + 1} of {takes}")
-        rel, sd, qc = _best_of(db, lambda sd: generate_image(db, project, prompt, [], f"projects/{project.id}/characters",
+        rel, sd, qc = _best_of(db, lambda sd: generate_image(db, project, prompt, [base_path] if base else [],
+                                                             f"projects/{project.id}/characters",
                                                              sd, f"{character.name} master {t + 1}/{takes}", on_tick,
+                                                             ref_labels=[base.name] if base else None,
                                                              avoid=extra_negative([character]), best=True),
-                               lambda path: check_image(path, hide_face=hidden), seed + t * 7919, 1)
+                               lambda path: check_image(path, [base_path] if base else None, hide_face=hidden),
+                               seed + t * 7919, 1)
         tries.append((rel, sd, qc, _master_score(storage.abs_path(rel), qc, hidden)))
     tries.sort(key=lambda x: x[3])  # best last, so it is also the newest
     for rel, sd, qc, score in tries:
@@ -796,6 +815,25 @@ def character_master(db: Session, character: Character, seed: int | None = None,
     character.lora_status = ""  # and a new trained face
     db.commit()
     return best.id
+
+
+def younger_self(db: Session, character: Character) -> Character | None:
+    """The same person's other character (Yuto at 18 for Yuto at 30) when it has a real master face."""
+    key = same_person_key(character.key)
+    if not key:
+        return None
+    other = db.query(Character).filter(Character.project_id == character.project_id,
+                                       Character.key == key).first()
+    if not other or not other.master_asset_id or is_placeholder(db, other.master_asset_id):
+        return None
+    return other
+
+
+def _age_gap(base: Character, character: Character) -> str:
+    a, b = str((base.sheet or {}).get("age", "")), str((character.sheet or {}).get("age", ""))
+    if a.isdigit() and b.isdigit() and int(b) > int(a):
+        return f"{int(b) - int(a)} years older, aged {b}"
+    return f"aged {b}" if b else "at a different age"
 
 
 def _master_score(path: Path, qc: dict, hidden: bool) -> float:

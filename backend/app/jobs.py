@@ -367,6 +367,23 @@ def _render_short(db, job, progress, tick):
     return {**res, "asset_id": a.id}
 
 
+def _with_younger_self_first(db, chars):
+    """Yuto at 30's face is made from Yuto at 18's, so the younger self's face is made first."""
+    from .models import Character
+    from .pipeline.sheets import same_person_key
+
+    out = []
+    for c in chars:
+        key = same_person_key(c.key)
+        if key:
+            base = db.query(Character).filter(Character.project_id == c.project_id, Character.key == key).first()
+            if base is not None and base not in out:
+                out.append(base)
+        if c not in out:
+            out.append(c)
+    return out
+
+
 def _produce(db, job, progress, tick):
     """One click: pictures -> clips -> voices -> edit, for a range of shots."""
     ep = db.get(Episode, job.params["episode_id"])
@@ -390,7 +407,7 @@ def _produce(db, job, progress, tick):
                 chars = resolve_refs(db, ep.project, s.refs or [])
             except Exception:
                 continue  # the shot job will explain the problem
-            for c in chars:
+            for c in _with_younger_self_first(db, chars):
                 if c.master_asset_id and c.id not in master_jobs and is_placeholder(db, c.master_asset_id):
                     j = create_job(db, "character_master", {"character_id": c.id, "seed": None},
                                    project_id=ep.project_id)
