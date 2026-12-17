@@ -274,7 +274,7 @@ def generate_image(db: Session, project: Project, prompt: str, ref_paths: list[P
                   f"style as picture 1, seen from a different camera angle. {prompt}")
     names = [client.upload_image(p) for p in ref_paths]
     wf = s.image_workflow
-    up = upscale_size(db)
+    up = upscale_size(db, (width, height))
     if up and not wf.startswith("custom:") and \
             UPSCALE_MODEL not in client.model_files("UpscaleModelLoader", "model_name"):
         up = None  # the sharpening model isn't downloaded yet: plain size instead of failing
@@ -419,12 +419,20 @@ def image_model(db: Session) -> str:
     return v if v in ("klein4b", "qwen", "qwen_fast") else "klein4b"
 
 
-def upscale_size(db: Session) -> tuple[int, int] | None:
-    """Sharpen pictures to the final video size with Real-ESRGAN (needs its 64 MB model file)."""
+def upscale_size(db: Session, made: tuple[int, int] | None = None) -> tuple[int, int] | None:
+    """Sharpen pictures to the final video size with Real-ESRGAN (needs its 64 MB model file).
+    A picture made in another shape (upright model sheets, expressions) keeps its own shape: it is
+    enlarged to the same long side instead of being cropped to 16:9 (which cut off heads and shoes)."""
     if not _truthy(runtime_value(db, "upscale")):
         return None
     s = get_settings()
-    return (s.out_width, s.out_height)
+    out = (s.out_width, s.out_height)
+    if made:
+        w, h = made
+        if abs(w / h - out[0] / out[1]) > 0.02:
+            k = max(out) / max(w, h)
+            return int(w * k) // 8 * 8, int(h * k) // 8 * 8
+    return out
 
 
 def image_size(db: Session) -> tuple[int, int]:
@@ -805,7 +813,7 @@ def character_expressions(db: Session, character: Character, seed: int | None = 
     rel, out = storage.new_path(f"projects/{project.id}/characters", ".png")
     tile_grid(cells, out)
     a = Asset(project_id=project.id, kind="expressions", path=rel,
-              meta={"character_id": character.id, "from_master": master.id, "seed": seed, "cells": metas,
+              meta={"character_id": character.id, "from_master": master.id, "sheet_v": SHEET_VERSION, "seed": seed, "cells": metas,
                     "backend": runtime_value(db, "gen_backend")})
     db.add(a)
     db.flush()
@@ -850,7 +858,10 @@ def _framed(qc, path: Path, full_body: bool = True):
         return qc
     x0, y0, x1, y1 = box
     m = w * 0.015
-    if x0 <= m and x1 >= w - m:
+    mh = h * 0.015
+    if full_body and y0 <= mh and y1 >= h - mh:  # fills the picture top to bottom: a close-up, not the whole body
+        qc.fail("close-up instead of the whole body (head or shoes cut off)", 0.8)
+    elif x0 <= m and x1 >= w - m:
         qc.fail("person cut off at both sides", 0.6)
     elif full_body and (y1 - y0) < 0.55 * h:
         qc.fail("person too small or not whole", 0.6)
@@ -892,6 +903,8 @@ def tile_grid(cells: list[tuple[str, Path]], out: Path, cols: int = 4, cw: int =
     sheet.save(out)
 
 
+SHEET_VERSION = 2  # sheets made before the upright-crop fix (cut-off heads) are made again by the one-click button
+
 # Sheet pictures are made upright (about 1 megapixel), so a whole standing person fills the frame
 TURN_SIZE, EXPR_SIZE = (768, 1344), (896, 1120)
 TURN_ANGLES = {"Front": "front view eye-level shot wide shot", "Side": "left side view eye-level shot wide shot",
@@ -924,8 +937,13 @@ def character_turnaround(db: Session, character: Character, seed: int | None = N
     cells, metas = [], []
     for i, (label, view) in enumerate(TURN_VIEWS):
         _step(on_tick, f"{label} view ({i + 1} of {len(TURN_VIEWS)})")
-        if hidden and label == "Face":
-            view = "close-up of the head and shoulders, the face hidden in deep shadow, only the chin and mouth lit"
+        if hidden and label == "Face":  # the head must still be in the picture, only the face is dark
+            view = ("head-and-shoulders portrait from the top of the head down to the upper chest, the whole head "
+                    "and hair or hat fill the upper half of the picture, the face hidden in deep shadow under the "
+                    "hat brim or hair, only the chin and a thin smile lit")
+        elif label != "Face":
+            view += (", the camera far enough away that the whole person fits with empty background above the "
+                     "head and below the shoes")
         prompt = compose_image_prompt(
             project,
             f"Character reference picture of the exact same single person as picture 1: {view}. Same face, "
@@ -942,13 +960,13 @@ def character_turnaround(db: Session, character: Character, seed: int | None = N
                                lambda path, f=face_view, lb=label: _framed(check_image(
                                    path, [master_path] if f else None, hide_face=hidden and lb != "Back"),
                                    path, full_body=lb != "Face"),
-                               seed + i * 101, 2 if label == "Side" else 1)
+                               seed + i * 101, 2 if label == "Side" or hidden else 1)
         cells.append((label, storage.abs_path(rel)))
         metas.append({"view": label, "path": rel, "seed": sd, **({"quality": qc} if qc else {})})
     rel, out = storage.new_path(f"projects/{project.id}/characters", ".png")
     tile_grid(cells, out, cols=4, cw=384, ch=672)
     a = Asset(project_id=project.id, kind="turnaround", path=rel,
-              meta={"character_id": character.id, "from_master": master.id, "seed": seed, "cells": metas,
+              meta={"character_id": character.id, "from_master": master.id, "sheet_v": SHEET_VERSION, "seed": seed, "cells": metas,
                     "backend": runtime_value(db, "gen_backend")})
     db.add(a)
     db.flush()

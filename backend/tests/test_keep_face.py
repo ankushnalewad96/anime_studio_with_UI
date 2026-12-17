@@ -89,3 +89,25 @@ def test_toy_pictures_are_never_a_face_reference():
     assert generate.is_toy_picture(Asset(path="x", meta={"prompt": "Yuto, high-quality soft 3D animated film still"}))
     assert not generate.is_toy_picture(Asset(path="x", meta={"prompt": "Yuto, premium Chinese 3D donghua drama"}))
     assert face_to_body(150, 1000) > BIG_HEAD > face_to_body(100, 1000)  # chibi head fails, real adult passes
+
+
+def test_close_up_is_not_a_full_body_view(tmp_path):
+    import numpy as np
+    from PIL import Image
+
+    from app.pipeline import quality
+
+    grey = np.full((1344, 768, 3), 200, np.uint8)
+    close = grey.copy(); close[:, 100:600] = 30          # dark coat from top edge to bottom edge
+    whole = grey.copy(); whole[120:1250, 250:520] = 30    # a standing figure with space above and below
+    Image.fromarray(close).save(tmp_path / "c.png"); Image.fromarray(whole).save(tmp_path / "w.png")
+    assert "close-up" in generate._framed(quality.Check(), tmp_path / "c.png").problems[0]
+    assert generate._framed(quality.Check(), tmp_path / "w.png").ok
+    assert generate._framed(quality.Check(), tmp_path / "c.png", full_body=False).ok
+
+
+def test_upright_pictures_are_not_cropped_to_16_9(monkeypatch):
+    monkeypatch.setattr(generate, "runtime_value", lambda db, k: True if k == "upscale" else None)
+    w, h = generate.upscale_size(None, generate.TURN_SIZE)
+    assert h > w and abs(w / h - 768 / 1344) < 0.01  # same upright shape, only bigger
+    assert generate.upscale_size(None, (1664, 928)) == (1920, 1080)  # 16:9 shots still fill the video

@@ -506,7 +506,10 @@ def _produce(db, job, progress, tick):
                 for kind, aid in (("character_expressions", c.expressions_asset_id),
                                   ("character_turnaround", c.turnaround_asset_id)):
                     a = db.get(Asset, aid) if aid else None
-                    if a is None or (a.meta or {}).get("from_master") != c.master_asset_id:
+                    from .pipeline.generate import SHEET_VERSION
+
+                    if a is None or (a.meta or {}).get("from_master") != c.master_asset_id \
+                            or (a.meta or {}).get("sheet_v", 1) < SHEET_VERSION:
                         j = create_job(db, kind, {"character_id": c.id}, project_id=ep.project_id)
                         sheet_jobs.append(j.id)
                         created.append(j.id)
