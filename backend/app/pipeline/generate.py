@@ -859,7 +859,15 @@ def _framed(qc, path: Path, full_body: bool = True):
     x0, y0, x1, y1 = box
     m = w * 0.015
     mh = h * 0.015
-    if full_body and y0 <= mh and y1 >= h - mh:  # fills the picture top to bottom: a close-up, not the whole body
+    try:  # a big face means the camera is close: a portrait, not the whole body
+        from .quality import face_boxes
+
+        faces = face_boxes(path) if full_body else []
+    except Exception:  # noqa: BLE001
+        faces = []
+    if faces and faces[0][3] > 0.13 * h:  # whole body: the face is under a tenth of the picture's height
+        qc.fail("close-up instead of the whole body (face too big)", 0.8)
+    elif full_body and y0 <= mh and y1 >= h - mh:  # fills the picture top to bottom: a close-up, not the whole body
         qc.fail("close-up instead of the whole body (head or shoes cut off)", 0.8)
     elif x0 <= m and x1 >= w - m:
         qc.fail("person cut off at both sides", 0.6)
@@ -910,7 +918,7 @@ TURN_SIZE, EXPR_SIZE = (768, 1344), (896, 1120)
 TURN_ANGLES = {"Front": "front view eye-level shot wide shot", "Side": "left side view eye-level shot wide shot",
                "Back": "back view eye-level shot wide shot", "Face": ""}
 TURN_VIEWS = (
-    ("Front", "full-body front view, standing straight facing the camera, arms relaxed at the sides, whole "
+    ("Front", "full-length full-body front view, standing straight facing the camera, arms relaxed at the sides, whole "
               "figure from head to shoes visible"),
     ("Side", "full-body side profile view, the body turned 90 degrees to the left so only the left side and the "
              "profile of the head are seen, whole figure from head to shoes visible"),
@@ -960,7 +968,7 @@ def character_turnaround(db: Session, character: Character, seed: int | None = N
                                lambda path, f=face_view, lb=label: _framed(check_image(
                                    path, [master_path] if f else None, hide_face=hidden and lb != "Back"),
                                    path, full_body=lb != "Face"),
-                               seed + i * 101, 2 if label == "Side" or hidden else 1)
+                               seed + i * 101, 1 if label == "Face" and not hidden else 2)
         cells.append((label, storage.abs_path(rel)))
         metas.append({"view": label, "path": rel, "seed": sd, **({"quality": qc} if qc else {})})
     rel, out = storage.new_path(f"projects/{project.id}/characters", ".png")

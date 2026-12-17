@@ -124,3 +124,18 @@ def test_saved_settings_are_read_back_instantly():
             assert v["comfyui_password"] in (True, False)  # passwords are never sent back
         finally:
             c.put("/api/system/settings", json={"image_model": "klein4b", "video_model": "5b", "voice_url": None})
+
+
+def test_portrait_is_not_a_full_body_view(tmp_path, monkeypatch):
+    import numpy as np
+    from PIL import Image
+
+    from app.pipeline import quality
+
+    a = np.full((1344, 768, 3), 200, np.uint8)
+    a[200:1150, 250:520] = 30
+    Image.fromarray(a).save(tmp_path / "p.png")
+    monkeypatch.setattr(quality, "face_boxes", lambda p: [(300, 150, 250, 330)])  # face 25% of the height
+    assert "face too big" in generate._framed(quality.Check(), tmp_path / "p.png").problems[0]
+    monkeypatch.setattr(quality, "face_boxes", lambda p: [(350, 150, 90, 110)])   # face 8%: whole body
+    assert generate._framed(quality.Check(), tmp_path / "p.png").ok
