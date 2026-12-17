@@ -1196,6 +1196,7 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
       {info && (
         <div className="card stack">
           <h3>Status</h3>
+          <div>App version: <b>{info.app_version ?? "old (please update)"}</b></div>
           <div>Picture size: <b>{info.image_size}</b> · Pictures: <b>{info.image_workflow}</b>
             {info.clip_mode === "ai" ? <> · Clips: <b>{info.video_workflow}</b></> : <> · Clips: <b>zoom/pan effect</b></>}
             {" "}· Voices: <b>{info.tts_backend}</b> (runs on the CPU)</div>

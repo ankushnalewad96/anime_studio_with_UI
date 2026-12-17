@@ -38,6 +38,10 @@ def _sheet_url(db: Session, aid: int | None, master_id: int | None) -> str | Non
     a = db.get(Asset, aid)
     if not a or (a.meta or {}).get("from_master") != master_id:
         return None
+    from .pipeline.generate import SHEET_VERSION
+
+    if (a.meta or {}).get("sheet_v", 1) < SHEET_VERSION:  # made before the crop fix (heads cut off): hidden
+        return None
     return storage.url(a.path)
 
 

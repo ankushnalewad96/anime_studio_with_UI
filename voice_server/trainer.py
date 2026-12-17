@@ -32,20 +32,30 @@ _procs: dict[str, subprocess.Popen] = {}
 _lock = threading.Lock()
 
 
+# Request bodies live at module level: with "from __future__ import annotations", FastAPI cannot see a
+# model class defined inside make_router, treats the body as query parameters and answers 422.
+class Sample(BaseModel):
+    image_b64: str
+    caption: str
+
+
+class TrainIn(BaseModel):
+    name: str                 # file-safe name, e.g. "s1_y18_face"
+    trigger: str              # word that stands for the character in captions/prompts
+    master_b64: str           # the approved master picture (control image)
+    samples: list[Sample]
+    steps: int = 1500
+    rank: int = 16
+
+
+class FetchIn(BaseModel):
+    folder: str     # ComfyUI models sub-folder, e.g. "checkpoints"
+    filename: str
+    url: str        # a Hugging Face download link
+
+
 def make_router(auth, before_training) -> APIRouter:
     r = APIRouter()
-
-    class Sample(BaseModel):
-        image_b64: str
-        caption: str
-
-    class TrainIn(BaseModel):
-        name: str                 # file-safe name, e.g. "s1_y18_face"
-        trigger: str              # word that stands for the character in captions/prompts
-        master_b64: str           # the approved master picture (control image)
-        samples: list[Sample]
-        steps: int = 1500
-        rank: int = 16
 
     def _job_dir(name: str) -> Path:
         if not _NAME.match(name):
@@ -130,11 +140,6 @@ def make_router(auth, before_training) -> APIRouter:
                 f.write(chunk)
         tmp.replace(LORA_DIR / name)
         return {"ok": True, "file": name}
-
-    class FetchIn(BaseModel):
-        folder: str     # ComfyUI models sub-folder, e.g. "checkpoints"
-        filename: str
-        url: str        # a Hugging Face download link
 
     @r.post("/models/fetch")
     def fetch_model(body: FetchIn, _: None = Depends(auth)):

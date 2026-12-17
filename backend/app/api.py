@@ -48,6 +48,10 @@ def health():
     return {"ok": True}
 
 
+# Shown on the Settings page, so we can see at a glance that an update really reached the app
+APP_VERSION = "2026-12-17 sheets-fix-2"
+
+
 @router.get("/system")
 def system(db: Session = Depends(get_db)):
     from .pipeline.backends.workflows import WORKFLOW_FILES
@@ -60,6 +64,7 @@ def system(db: Session = Depends(get_db)):
     s = get_settings()
     w, h = image_size(db)
     out = {
+        "app_version": APP_VERSION,
         "gen_backend": runtime_value(db, "gen_backend"),
         "comfyui_urls": runtime_value(db, "comfyui_urls"),
         "comfyui_video_urls": runtime_value(db, "comfyui_video_urls") or "",

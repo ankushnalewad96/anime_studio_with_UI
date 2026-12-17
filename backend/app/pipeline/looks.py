@@ -21,7 +21,8 @@ LOOKS: dict[str, dict[str, str]] = {
             "toy, clay, plastic skin, smooth skin without texture, flat shading, 2D, anime lineart, sketch, "
             "photo of a real person, lowres, blurry, jpeg artifacts, deformed hands, extra fingers, extra limbs, "
             "ugly, asymmetrical face, disproportionate body, short legs, bodybuilder, overly muscular, aged skin, "
-            "wrinkles on young faces, random moles, text, subtitles, watermark, logo"
+            "wrinkles on young faces, random moles, cracked watch glass, shattered lens, broken glasses, "
+            "text, subtitles, watermark, logo"
         ),
         "video": (
             "cinematic Chinese 3D donghua, realistic proportions and detailed skin and hair, fluid expressive "
