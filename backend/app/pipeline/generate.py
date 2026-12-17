@@ -753,6 +753,8 @@ def character_master(db: Session, character: Character, seed: int | None = None,
     project = character.project
     desc = re.sub(r"^Use (this|these) exact[^.]*[.]\s*", "", character.description.strip())
     sheet = sheet_text(character.name, character.sheet)
+    if sheet:  # the locked sheet decides every detail; the pack's older one-line description could contradict it
+        desc = character.name
     prompt = compose_image_prompt(
         project,
         f"{desc}, "

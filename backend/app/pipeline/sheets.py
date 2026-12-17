@@ -147,13 +147,13 @@ SUGGESTED: dict[str, dict[str, str]] = {
         "eyes": "large almond-shaped violet eyes with long lashes",
         "brows": "defined, softly arched dark brows",
         "nose": "refined straight nose with a small tip",
-        "lips": "full soft rose lips",
+        "lips": "full soft natural rose lips, gentle closed-mouth smile",
         "ears": "small delicate ears, left ear with a single pearl earring",
         "jaw": "soft narrow jaw, small chin",
         "hair": "long straight glossy black hair to the waist with blunt bangs",
         "facial_hair": "",
-        "marks": "",
-        "accessories": "single pearl earring on the left ear only, black velvet ribbon choker",
+        "marks": "flawless clear skin, no moles, freckles or marks",
+        "accessories": "a single pearl stud earring on the left ear only (right ear bare), black velvet ribbon choker",
         "outfit": "white high-neck silk blouse, navy pleated midi skirt, black leather loafers",
         "other_outfits": "",
     },
@@ -171,8 +171,8 @@ SUGGESTED: dict[str, dict[str, str]] = {
         "jaw": "soft rounded jaw",
         "hair": "short side-swept auburn bob",
         "facial_hair": "",
-        "marks": "small bandage on the right index finger",
-        "accessories": "yellow star hair clip on the right side",
+        "marks": "small white bandage on the right index finger only, no moles or other marks",
+        "accessories": "one yellow star-shaped hair clip on the right side only",
         "outfit": "oversized mustard knit cardigan over a white T-shirt, denim shorts over black tights, red canvas sneakers",
         "other_outfits": "",
     },
@@ -189,8 +189,8 @@ SUGGESTED: dict[str, dict[str, str]] = {
         "ears": "medium ears, slightly visible under the hair",
         "jaw": "sharp angular jaw",
         "hair": "neat side-parted dark brown hair",
-        "facial_hair": "clean-shaven",
-        "marks": "",
+        "facial_hair": "clean-shaven, smooth chin and upper lip",
+        "marks": "flawless clear skin, no moles or marks",
         "accessories": "thin silver rectangular glasses",
         "outfit": "navy wool blazer over a light blue shirt, grey trousers, brown leather shoes",
         "other_outfits": "",
@@ -216,7 +216,7 @@ def suggested_sheet(key: str) -> dict[str, str] | None:
 # Earlier suggestions that turned out wrong: a sheet still holding one of these gets the new suggestion
 OLD_SUGGESTIONS: dict[tuple[str, str], set[str]] = {
     ('Y18', 'facial_hair'): {'light stubble on the jaw'},
-    ('Y18', 'build'): {"tall athletic swimmer's build, broad straight shoulders, narrow waist, toned lean muscle (not bulky), long legs, ideal proportions, confident posture", 'slim and slightly hunched, narrow shoulders, light lean muscle, long legs', 'slim and slightly hunched, narrow shoulders, thin arms, not muscular, long legs'},
+    ('Y18', 'build'): {'slim and slightly hunched, narrow shoulders, light lean muscle, long legs', 'slim and slightly hunched, narrow shoulders, thin arms, not muscular, long legs', "tall athletic swimmer's build, broad straight shoulders, narrow waist, toned lean muscle (not bulky), long legs, ideal proportions, confident posture"},
     ('Y18', 'marks'): {'small mole under the left eye'},
     ('Y18', 'height_cm'): {'176', '182'},
     ('Y18', 'skin'): {'fair warm skin with subtle natural texture'},
@@ -245,6 +245,11 @@ OLD_SUGGESTIONS: dict[tuple[str, str], set[str]] = {
     ('MIO', 'skin'): {'light sun-kissed skin with a few faint freckles on the nose'},
     ('SHUN', 'build'): {'tall and slim, straight shoulders, lean athletic muscle'},
     ('SHUN', 'face_shape'): {'long narrow face, high cheekbones'},
+    ('AYANE', 'accessories'): {'single pearl earring on the left ear only, black velvet ribbon choker'},
+    ('AYANE', 'lips'): {'full soft rose lips'},
+    ('MIO', 'marks'): {'small bandage on the right index finger'},
+    ('MIO', 'accessories'): {'yellow star hair clip on the right side'},
+    ('SHUN', 'facial_hair'): {'clean-shaven'},
 }
 
 
@@ -263,13 +268,28 @@ HIDDEN_FACE = ("face completely hidden in deep black shadow from the nose up, ey
                "only the chin and a thin smile can be seen")
 
 
+def _young(sheet: dict | None) -> bool:
+    v = _clean((sheet or {}).get("age"))
+    return v.isdigit() and int(v) < 25
+
+
+def _marks_fixed(sheet: dict | None) -> bool:
+    v = _clean((sheet or {}).get("marks")).lower()
+    return "no moles" in v or "no other" in v or "exactly one" in v
+
+
 def extra_negative(characters) -> str:
     """Words to keep out of the picture for these characters (beards on a clean-shaven face, extra moles,
     a face that must stay hidden)."""
     sheets = [getattr(c, "sheet", None) for c in characters or []]
     parts = []
-    if any(clean_shaven(s) for s in sheets):
-        parts.append("beard, stubble, goatee, mustache, facial hair, older man, extra moles, dots on the forehead")
+    bearded = any(_clean((s or {}).get("facial_hair")) and not clean_shaven(s) for s in sheets)
+    if any(clean_shaven(s) for s in sheets) and not bearded:
+        parts.append("beard, stubble, goatee, mustache, facial hair")
+    if any(_young(s) for s in sheets):
+        parts.append("aged face, wrinkles, older looking, tired sagging skin")
+    if any(_marks_fixed(s) for s in sheets):
+        parts.append("extra moles, random marks, dots on the face or forehead, blemishes")
     if any(hidden_face(s) for s in sheets):
         parts.append("visible eyes, visible face, lit face, uncovered face, face in light")
     return ", ".join(parts)
