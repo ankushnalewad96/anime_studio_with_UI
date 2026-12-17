@@ -80,6 +80,12 @@ def location(db: Session, loc) -> dict:
             "ambience_url": _asset_url(db, loc.ambience_asset_id)}
 
 
+def _auto_cam(s: Shot) -> str:
+    from .pipeline.generate import auto_camera, is_action
+
+    return auto_camera(s.prompt, is_action(s))
+
+
 def _talking(db: Session, s: Shot) -> str:
     from .pipeline.generate import talking_line
 
@@ -99,6 +105,7 @@ def shot(db: Session, s: Shot) -> dict:
         "action": _is_action(s), "action_set": s.action, "end_prompt": s.end_prompt or "",
         "location": "" if s.location in (None, "-") else s.location,
         "talking": _talking(db, s),
+        "camera": s.camera or "", "camera_auto": _auto_cam(s),
         "video_asset_id": s.video_asset_id, "video_url": _asset_url(db, s.video_asset_id),
     }
 

@@ -81,6 +81,7 @@ def system(db: Session = Depends(get_db)):
         "auto_fix": _truthy(runtime_value(db, "auto_fix")),
         "auto_sound": _truthy(runtime_value(db, "auto_sound")),
         "auto_lipsync": _truthy(runtime_value(db, "auto_lipsync")),
+        "extend_clips": _truthy(runtime_value(db, "extend_clips")),
         "smooth_motion": _truthy(runtime_value(db, "smooth_motion")),
         "gpu_price_per_hour": float(runtime_value(db, "gpu_price_per_hour") or 0),
         "face_check": face_models_ready(),
@@ -163,6 +164,7 @@ class SettingsIn(BaseModel):
     auto_fix: bool | None = None
     auto_sound: bool | None = None
     auto_lipsync: bool | None = None
+    extend_clips: bool | None = None
     smooth_motion: bool | None = None
     gpu_price_per_hour: float | None = None
     voice_url: str | None = None
@@ -285,6 +287,13 @@ class CharacterIn(BaseModel):
     aliases: list[str] | None = None
     approved: bool | None = None
     sheet: dict[str, str] | None = None
+
+
+@router.get("/camera-moves")
+def camera_moves():
+    from .pipeline.generate import CAMERA_MOVES
+
+    return [{"key": k, "text": v} for k, v in CAMERA_MOVES.items()]
 
 
 @router.get("/sheet-fields")
@@ -625,12 +634,19 @@ class ShotIn(BaseModel):
     action: bool | None = None  # send null to go back to "decide from the words"
     end_prompt: str | None = None
     location: str | None = None  # a location key, or "" for no fixed place
+    camera: str | None = None  # a camera move, or "" for automatic
 
 
 @router.patch("/shots/{sid}")
 def update_shot(sid: int, body: ShotIn, db: Session = Depends(get_db)):
     s = _get(db, Shot, sid)
     for k, v in body.model_dump(exclude_unset=True).items():
+        if k == "camera":
+            from .pipeline.generate import CAMERA_MOVES
+
+            v = (v or "").strip()
+            if v and v not in CAMERA_MOVES:
+                raise HTTPException(400, f"camera must be one of: {', '.join(CAMERA_MOVES)} (or empty)")
         if k == "location":
             v = (v or "").strip().upper() or "-"
             known = {loc.key for loc in s.episode.project.locations}

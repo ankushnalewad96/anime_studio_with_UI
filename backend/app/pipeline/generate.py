@@ -93,11 +93,46 @@ def _liven(text: str) -> str:
     return text.strip().strip(",").strip()
 
 
-def compose_video_prompt(project: Project, motion: str, action: bool = False, closeup: bool = False) -> str:
+# Camera directions a shot can ask for (the director pass picks one; you can change it per shot)
+CAMERA_MOVES = {
+    "static": "locked-off camera, the camera does not move, only the people and things in the picture move",
+    "push_in": "the camera pushes in slowly and smoothly toward the subject",
+    "pull_back": "the camera pulls back slowly, revealing more of the place",
+    "pan_left": "the camera pans slowly to the left",
+    "pan_right": "the camera pans slowly to the right",
+    "orbit": "the camera slowly orbits around the subject in a smooth half circle",
+    "tracking": "the camera tracks alongside the subject as they move, keeping them in frame",
+    "handheld": "handheld camera with slight natural shake, close to the action",
+    "crane_up": "the camera rises slowly upward like a crane shot",
+    "tilt_up": "the camera tilts slowly upward",
+    "dolly_zoom": "dramatic dolly zoom: the camera moves in while the background stretches away",
+}
+
+
+def auto_camera(prompt: str, action: bool = False) -> str:
+    """A sensible camera move for a shot when none is chosen."""
+    p = (prompt or "").lower()
+    if action:
+        return "handheld"
+    if re.search(r"extreme close-?up|close-?up|portrait", p):
+        return "push_in"
+    if re.search(r"walk|run|stumbl|chase|follow", p):
+        return "tracking"
+    if re.search(r"wide|establishing|crowd|alone at the far end|small in the frame", p):
+        return "pull_back" if re.search(r"alone|small|empty", p) else "pan_right"
+    if re.search(r"shock|realis|freez|frozen|horror", p):
+        return "dolly_zoom"
+    return "push_in"
+
+
+def compose_video_prompt(project: Project, motion: str, action: bool = False, closeup: bool = False,
+                         camera: str = "") -> str:
     look = get_look(project)
     style = _liven(look["video"] if look else ((project.video_style or "").strip() or DEFAULT_VIDEO_STYLE))
     motion = _liven(motion).rstrip(".")
     motion = f"{motion}. {VIDEO_ACTION if action else (CLOSEUP_LIFE if closeup else VIDEO_LIFE)}"
+    if camera in CAMERA_MOVES:
+        motion = f"{motion}. Camera: {CAMERA_MOVES[camera]}"
     return f"{motion}. {style}"
 
 
@@ -558,15 +593,27 @@ def shot_clip(db: Session, shot: Shot, seed: int | None = None, on_tick=None) ->
     if (src_shot.end_prompt or "").strip() and len(src_shot.selected_images) > 1:
         if video_model(db).startswith("14b"):
             end_img = db.get(Asset, src_shot.selected_images[1])
-    prompt = compose_video_prompt(project, motion, action, closeup)
+    camera = shot.camera or src_shot.camera or auto_camera(src_shot.prompt, action)
+    prompt = compose_video_prompt(project, motion, action, closeup, camera)
     seed = seed if seed is not None else random.randint(1, 2**30)
     rel, seed, qc = _best_of(
         db, lambda seed_: generate_clip(db, project, prompt, storage.abs_path(img.path),
                                         f"projects/{project.id}/ep{ep.number}/clips", seed_, on_tick, action=action,
                                         end_image=storage.abs_path(end_img.path) if end_img else None),
         lambda path: check_clip(path, masters), seed, get_settings().clip_retries, takes=clip_takes(db))
+    parts = 1
+    if not end_img and _truthy(runtime_value(db, "extend_clips")):
+        need = shot_seconds(shot)
+        have = _clip_seconds(storage.abs_path(rel))
+        if have and need > have + 1.0:  # a long shot: continue the motion from the last frame instead of freezing
+            if on_tick is not None:
+                on_tick.step = "Second part of the clip (continues the motion)"
+            rel = extend_clip(db, project, prompt, rel, f"projects/{project.id}/ep{ep.number}/clips", seed + 1,
+                              on_tick, action)
+            parts = 2
     a = Asset(project_id=project.id, kind="video", path=rel, shot_id=shot.id,
               meta={"prompt": prompt, "from_image": img.id, "action": action, "model": video_model(db), "seed": seed,
+                    "camera": camera, "parts": parts,
                     **({"quality": qc} if qc else {}),
                     **({"to_image": end_img.id} if end_img else {})})
     db.add(a)
@@ -574,6 +621,44 @@ def shot_clip(db: Session, shot: Shot, seed: int | None = None, on_tick=None) ->
     shot.video_asset_id = a.id
     db.commit()
     return a.id
+
+
+def shot_seconds(shot: Shot) -> float:
+    """About how long a shot plays in the edit: its voice lines (real length, or guessed from the words)."""
+    from .assemble import GAP, LEAD, TAIL
+
+    lines = [ln for ln in shot.episode.lines if ln.shot_number == shot.number and ln.kind == "voice"]
+    if not lines:
+        return max(shot.min_duration or 0.0, 2.5)
+    talk = sum(ln.duration if ln.duration > 0 else len(ln.text.split()) / 2.5 + 0.3 for ln in lines)
+    return max(shot.min_duration or 0.0, LEAD + talk + GAP * (len(lines) - 1) + TAIL)
+
+
+def _clip_seconds(path: Path) -> float:
+    try:
+        from .assemble import media_duration
+
+        return media_duration(path)
+    except Exception:  # noqa: BLE001
+        return 0.0
+
+
+def extend_clip(db: Session, project: Project, prompt: str, rel: str, folder: str, seed: int, on_tick=None,
+                action: bool = False) -> str:
+    """Make a second clip that starts from the last frame of the first, and join them (about 10 s of motion)."""
+    first = storage.abs_path(rel)
+    with tempfile.TemporaryDirectory() as tmp:
+        last = Path(tmp) / "last.png"
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-sseof", "-0.1", "-i", str(first), "-frames:v", "1",
+                        "-update", "1", str(last)], check=True)
+        second = storage.abs_path(generate_clip(db, project, prompt + ". The motion continues smoothly from the "
+                                                "first frame", last, folder, seed, on_tick, action=action))
+        out_rel, out = storage.new_path(folder, ".mp4")
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(first), "-i", str(second), "-filter_complex",
+                        "[1:v]trim=start_frame=1,setpts=PTS-STARTPTS[b];[0:v][b]concat=n=2:v=1:a=0[v]",
+                        "-map", "[v]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p",
+                        str(out)], check=True)
+    return out_rel
 
 
 def talking_line(db: Session, shot: Shot):

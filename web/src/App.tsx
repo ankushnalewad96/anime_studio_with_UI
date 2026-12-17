@@ -179,6 +179,13 @@ function ProjectPage({ id, go, notify, jobs }: { id: number; go: (s: string) => 
   );
 }
 
+const CAMERA_CHOICES: [string, string][] = [
+  ["static", "Still camera (only the people move)"], ["push_in", "Slow push in"], ["pull_back", "Pull back (reveal the place)"],
+  ["pan_left", "Pan left"], ["pan_right", "Pan right"], ["orbit", "Orbit around"], ["tracking", "Follow the person"],
+  ["handheld", "Handheld (fights, tension)"], ["crane_up", "Rise up (crane)"], ["tilt_up", "Tilt up"],
+  ["dolly_zoom", "Dolly zoom (shock moment)"],
+];
+
 function LocationCard({ loc, reload, notify, jobs }: { loc: Location; reload: () => void; notify: (e: unknown) => void; jobs: JobsCtx }) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState(loc.name);
@@ -619,6 +626,7 @@ function ShotCard({ shot, lines, job, characters, locations, reload, notify, ref
     prompt: form.prompt, refs: form.refs, animate: form.animate, motion_prompt: form.motion_prompt,
     memory: form.memory, overlay_text: form.overlay_text,
     action: form.action_set ?? null, end_prompt: form.end_prompt ?? "", location: form.location ?? "",
+    camera: form.camera ?? "",
   }).then(reload).catch(notify);
   const run = (path: string) => api.post(path).then(refreshJobs).catch(notify);
 
@@ -709,6 +717,11 @@ function ShotCard({ shot, lines, job, characters, locations, reload, notify, ref
             <label className="check"><input type="checkbox" checked={form.animate} onChange={(e) => setForm({ ...form, animate: e.target.checked })} /> Animate this shot</label>
             {form.animate && (<><label>Motion prompt</label>
               <textarea rows={2} value={form.motion_prompt} onChange={(e) => setForm({ ...form, motion_prompt: e.target.value })} /></>)}
+            <label>Camera move for the AI clip</label>
+            <select value={form.camera ?? ""} onChange={(e) => setForm({ ...form, camera: e.target.value })}>
+              <option value="">Automatic ({(shot.camera_auto || "").replace("_", " ")})</option>
+              {CAMERA_CHOICES.map(([k, t]) => <option key={k} value={k}>{t}</option>)}
+            </select>
             <label>Place (its fixed look and empty picture are used for this shot's background)</label>
             <select value={form.location ?? ""} onChange={(e) => setForm({ ...form, location: e.target.value })}>
               <option value="">No fixed place</option>
@@ -949,6 +962,7 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
   const [autoFix, setAutoFix] = useState(true);
   const [autoSound, setAutoSound] = useState(true);
   const [autoLips, setAutoLips] = useState(true);
+  const [extend, setExtend] = useState(true);
   const [smooth, setSmooth] = useState(true);
   const [price, setPrice] = useState(0.74);
   const [password, setPassword] = useState("");
@@ -963,14 +977,14 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
       setInfo(i); setBackend(i.gen_backend); setUrls(i.comfyui_urls); setVideoUrls(i.comfyui_video_urls);
       setClipMode(i.clip_mode); setLowVram(i.low_vram); setVideoModel(i.video_model ?? "5b");
       setImageModel(i.image_model ?? "klein4b"); setUpscale(i.upscale ?? true); setClipHd(i.clip_hd ?? true); setAutoCheck(i.auto_check ?? true); setAutoTrain(i.auto_train ?? true); setTakes(i.clip_takes ?? 1);
-      setFaceTakes(i.face_takes ?? 3); setAutoFix(i.auto_fix ?? true); setAutoSound(i.auto_sound ?? true); setAutoLips(i.auto_lipsync ?? true);
+      setFaceTakes(i.face_takes ?? 3); setAutoFix(i.auto_fix ?? true); setAutoSound(i.auto_sound ?? true); setAutoLips(i.auto_lipsync ?? true); setExtend(i.extend_clips ?? true);
       setSmooth(i.smooth_motion ?? true); setPrice(i.gpu_price_per_hour ?? 0.74); setVoiceUrl(i.voice_url ?? "");
     } catch (e) { notify(e); } finally { setChecking(false); }
   }, [notify]);
   useEffect(() => { load(); }, [load]);
   const save = () => api.put("/system/settings", {
     gen_backend: backend, comfyui_urls: urls, comfyui_video_urls: videoUrls, clip_mode: clipMode, low_vram: lowVram,
-    video_model: videoModel, image_model: imageModel, upscale, clip_hd: clipHd, auto_check: autoCheck, auto_train: autoTrain, clip_takes: takes, face_takes: faceTakes, auto_fix: autoFix, auto_sound: autoSound, auto_lipsync: autoLips, smooth_motion: smooth, gpu_price_per_hour: price, voice_url: voiceUrl,
+    video_model: videoModel, image_model: imageModel, upscale, clip_hd: clipHd, auto_check: autoCheck, auto_train: autoTrain, clip_takes: takes, face_takes: faceTakes, auto_fix: autoFix, auto_sound: autoSound, auto_lipsync: autoLips, extend_clips: extend, smooth_motion: smooth, gpu_price_per_hour: price, voice_url: voiceUrl,
     ...(voicePassword ? { voice_password: voicePassword } : {}),
     // passwords are only sent when you type a new one
     ...(password ? { comfyui_password: password } : {}),
@@ -1047,6 +1061,8 @@ function SettingsPage({ notify }: { notify: (e: unknown) => void }) {
           </select>
           <label className="check"><input type="checkbox" checked={autoFix} onChange={(e) => setAutoFix(e.target.checked)} />
             Touch up faces: after a face is made, repair small flaws (hands, glasses, eyes) without redrawing it (Qwen only, one extra picture)</label>
+          <label className="check"><input type="checkbox" checked={extend} onChange={(e) => setExtend(e.target.checked)} />
+            Longer motion: when a shot plays longer than one clip (about 5 s), a second clip continues the movement from the last frame instead of freezing (one extra clip per long shot)</label>
           <label className="check"><input type="checkbox" checked={autoLips} onChange={(e) => setAutoLips(e.target.checked)} />
             Lip sync: when a character speaks on screen (not the narrator), the one-click episode makes that shot's clip so the mouth moves with the voice (Wan 2.2 S2V, free; about 3 to 5 minutes of GPU per talking shot)</label>
           <label className="check"><input type="checkbox" checked={autoSound} onChange={(e) => setAutoSound(e.target.checked)} />

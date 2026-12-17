@@ -134,6 +134,7 @@ class Shot(Base):
     # Optional end pose: picture B shows how the move ends, and the AI clip moves from A to B
     end_prompt: Mapped[str] = mapped_column(Text, default="")
     location: Mapped[str | None] = mapped_column(String(50), nullable=True, default=None)  # Location.key
+    camera: Mapped[str] = mapped_column(String(30), default="")  # camera move for the AI clip ("" = automatic)
     # Chosen pictures (asset ids, shown back to back) and chosen clip
     selected_images: Mapped[list] = mapped_column(JSON, default=list)
     video_asset_id: Mapped[int | None] = mapped_column(ForeignKey("assets.id", ondelete="SET NULL"), nullable=True)
