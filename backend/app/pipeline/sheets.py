@@ -172,5 +172,30 @@ SUGGESTED: dict[str, dict[str, str]] = {
 }
 
 
+SUGGESTED["STRANGER"] = {
+    "age": "about 40", "height_cm": "190",
+    "build": "tall and lean, broad straight shoulders, still upright posture",
+    "face_shape": "face always hidden in deep shadow, only a sharp chin and a thin smile visible",
+    "hair": "hidden under the shadow of the collar",
+    "accessories": "black leather gloves",
+    "outfit": "long charcoal wool coat with a high collar, black trousers, black leather shoes",
+}
+
+
 def suggested_sheet(key: str) -> dict[str, str] | None:
     return SUGGESTED.get((key or "").upper())
+
+
+def fill_missing(characters) -> bool:
+    """Fill every empty field of every character's sheet from the suggestions. True if anything changed."""
+    changed = False
+    for c in characters:
+        sug = suggested_sheet(c.key)
+        if not sug:
+            continue
+        cur = dict(c.sheet or {})
+        new = {**sug, **{k: v for k, v in cur.items() if str(v).strip()}}
+        if new != cur:
+            c.sheet = new
+            changed = True
+    return changed

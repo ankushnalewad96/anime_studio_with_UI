@@ -16,6 +16,9 @@ def import_pack(db: Session, project: Project, text: str, episode_number: int | 
     for c in pack.characters:
         if c.key not in existing:
             project.characters.append(Character(key=c.key, name=c.name, description=c.description, aliases=c.aliases))
+    from .pipeline.sheets import fill_missing
+
+    fill_missing(project.characters)
     names = {s.name for s in project.speakers}
     for sp in sorted({ln.speaker for ln in pack.lines if ln.speaker}):
         if sp not in names:

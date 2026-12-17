@@ -220,7 +220,12 @@ def looks():
 
 @router.get("/projects/{pid}")
 def get_project(pid: int, db: Session = Depends(get_db)):
-    return ser.project(db, _get(db, Project, pid))
+    from .pipeline.sheets import fill_missing
+
+    p = _get(db, Project, pid)
+    if fill_missing(p.characters):  # every character always has its full detail sheet
+        db.commit()
+    return ser.project(db, p)
 
 
 @router.patch("/projects/{pid}")

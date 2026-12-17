@@ -27,12 +27,13 @@ def test_sheet_flow():
         eid = c.post(f"/api/projects/{p['id']}/import", files={"file": ("p.md", PACK.read_bytes())}).json()["episode_id"]
         chars = {ch["key"]: ch for ch in c.get(f"/api/projects/{p['id']}").json()["characters"]}
         y = chars["Y18"]
+        assert y["sheet"]["height_cm"] == "176"  # filled by itself on import
         r = c.post(f"/api/characters/{y['id']}/suggest-sheet").json()
         assert r["sheet"]["height_cm"] == "176" and not r["approved"]
         c.patch(f"/api/characters/{y['id']}", json={"approved": True})
         r = c.patch(f"/api/characters/{y['id']}", json={"sheet": {**r["sheet"], "height_cm": "180"}}).json()
         assert r["sheet"]["height_cm"] == "180" and not r["approved"]  # a changed sheet needs a new OK
-        assert c.post(f"/api/characters/{chars['STRANGER']['id']}/suggest-sheet").status_code == 404
+        assert chars["STRANGER"]["sheet"]["outfit"].startswith("long charcoal")  # filled by itself on import
         assert c.post(f"/api/characters/{y['id']}/turnaround").status_code == 400  # no master yet
         c.post(f"/api/characters/{y['id']}/generate-master")
         j = c.post(f"/api/characters/{y['id']}/turnaround").json()
