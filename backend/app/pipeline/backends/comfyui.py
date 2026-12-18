@@ -119,15 +119,24 @@ class ComfyClient:
             raise _unreachable(self.base) from e
 
     def _upload_image(self, path: Path, mime: str = "image/png") -> str:
-        with open(path, "rb") as f:
-            r = requests.post(
-                f"{self.base}/upload/image",
-                files={"image": (f"{uuid.uuid4().hex[:8]}_{path.name}", f, mime)},
-                data={"overwrite": "true", "type": "input"},
-                headers=self.headers,
-                timeout=120,
-            )
-        _check_auth(r, self.base)
+        for attempt in range(3):  # a pod that is still starting up answers 500/502 for a moment
+            with open(path, "rb") as f:
+                r = requests.post(
+                    f"{self.base}/upload/image",
+                    files={"image": (f"{uuid.uuid4().hex[:8]}_{path.name}", f, mime)},
+                    data={"overwrite": "true", "type": "input"},
+                    headers=self.headers,
+                    timeout=120,
+                )
+            _check_auth(r, self.base)
+            if r.status_code < 500 or attempt == 2:
+                break
+            time.sleep(10)
+        if r.status_code >= 500:
+            raise ComfyError(
+                f"ComfyUI on the pod could not save the picture we sent it (error {r.status_code}). This usually "
+                "means the pod's disk is full or ComfyUI is broken. In the pod's terminal run: df -h /workspace ; "
+                "du -sh /workspace/* . If the disk is full, free space; otherwise restart the pod. Then press Retry.")
         if r.status_code != 200:
             raise ComfyError(f"Upload failed: {r.status_code} {r.text[:300]}")
         j = r.json()
