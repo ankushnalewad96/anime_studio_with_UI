@@ -244,6 +244,43 @@ function AddLocation({ projectId, reload, notify }: { projectId: number; reload:
   );
 }
 
+const SHEET_SLOTS: Record<"turnaround" | "expressions", string[]> = {
+  turnaround: ["Front", "Side", "Back", "Face"],
+  expressions: ["neutral", "happy smiling", "laughing", "sad with teary eyes", "angry", "surprised",
+    "embarrassed and blushing", "determined"],
+};
+
+/** Put your own picture (for example made in Meta AI) into one view or one expression box. */
+function SheetUpload({ c, reload, notify }: { c: Character; reload: () => void; notify: (e: unknown) => void }) {
+  const [sheet, setSheet] = useState<"turnaround" | "expressions">("turnaround");
+  const [slot, setSlot] = useState("Front");
+  const [busy, setBusy] = useState(false);
+  const ref = useRef<HTMLInputElement>(null);
+  return (
+    <div className="row gap wrap muted" title="Pictures you made yourself replace that one box; the other boxes stay as they are">
+      <span>Use my own picture for</span>
+      <select value={sheet} onChange={(e) => { const k = e.target.value as "turnaround" | "expressions"; setSheet(k); setSlot(SHEET_SLOTS[k][0]); }}>
+        <option value="turnaround">View</option>
+        <option value="expressions">Expression</option>
+      </select>
+      <select value={slot} onChange={(e) => setSlot(e.target.value)}>
+        {SHEET_SLOTS[sheet].map((s) => <option key={s} value={s}>{s.split(" with ")[0].split(" and ")[0]}</option>)}
+      </select>
+      <button disabled={busy} onClick={() => ref.current?.click()}>{busy ? "Uploading…" : "Upload picture"}</button>
+      <input ref={ref} type="file" accept="image/*" hidden onChange={async (e) => {
+        const f = e.target.files?.[0];
+        e.target.value = "";
+        if (!f) return;
+        setBusy(true);
+        try {
+          await api.upload(`/characters/${c.id}/sheet-picture?sheet=${sheet}&slot=${encodeURIComponent(slot)}`, f);
+          reload();
+        } catch (err) { notify(err); } finally { setBusy(false); }
+      }} />
+    </div>
+  );
+}
+
 function CharacterCard({ c, reload, notify, jobs }: { c: Character; reload: () => void; notify: (e: unknown) => void; jobs: JobsCtx }) {
   const [open, setOpen] = useState(false);
   const [desc, setDesc] = useState(c.description);
@@ -281,10 +318,10 @@ function CharacterCard({ c, reload, notify, jobs }: { c: Character; reload: () =
         {c.has_approved_face && <button disabled={busy} className="ghost" title="Invents a completely new face (the approved one is ignored)"
           onClick={() => confirm(`Make a completely NEW face for ${c.name}? The approved face will not be used.`) &&
             api.post(`/characters/${c.id}/generate-master`, { new_face: true }).then(jobs.refresh).catch(notify)}>New face</button>}
-        {c.master_url && <button disabled={busySheet} title="Front, side and back views plus a face close-up, to check every detail"
+        {c.master_url && <button disabled={busySheet} title="Makes front, side and back views plus a face close-up (replaces pictures you uploaded for the views)"
           onClick={() => api.post(`/characters/${c.id}/turnaround`).then(jobs.refresh).catch(notify)}>
           {busySheet ? "Making views…" : "Front/side/back views"}</button>}
-        {c.master_url && <button disabled={busyExpr} title="The same face in eight expressions (made by itself in the one-click episode)"
+        {c.master_url && <button disabled={busyExpr} title="Makes the same face in eight expressions (replaces pictures you uploaded for the expressions)"
           onClick={() => api.post(`/characters/${c.id}/expressions`).then(jobs.refresh).catch(notify)}>
           {busyExpr ? "Making expressions…" : "Expressions"}</button>}
         {c.approved && c.face_model !== "training" && <button title="Train this face once on the GPU pod (1 to 2 hours). Usually starts by itself."
@@ -292,6 +329,7 @@ function CharacterCard({ c, reload, notify, jobs }: { c: Character; reload: () =
           {c.face_model === "ready" ? "Train face again" : "Train face"}</button>}
         <button className="ghost" onClick={() => setOpen(!open)}>{open ? "Close" : "Edit details"}</button>
       </div>
+      {c.master_url && <SheetUpload c={c} reload={reload} notify={notify} />}
       {c.turnaround_url && <a href={c.turnaround_url} target="_blank" rel="noreferrer">
         <img className="turnaround" src={c.turnaround_url} alt={`${c.name} front, side and back`} /></a>}
       {c.expressions_url && <a href={c.expressions_url} target="_blank" rel="noreferrer">

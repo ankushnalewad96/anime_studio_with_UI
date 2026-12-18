@@ -886,8 +886,9 @@ def _framed(qc, path: Path, full_body: bool = True):
     return qc
 
 
-def tile_grid(cells: list[tuple[str, Path]], out: Path, cols: int = 4, cw: int = 384, ch: int = 480) -> None:
-    """Crop each picture to a centred portrait and lay them out in rows with a label under each."""
+def tile_grid(cells: list[tuple[str, Path | None]], out: Path, cols: int = 4, cw: int = 384, ch: int = 480) -> None:
+    """Crop each picture to a centred portrait and lay them out in rows with a label under each.
+    A cell with no picture (not uploaded yet) is left as an empty grey box."""
     from PIL import Image, ImageDraw, ImageFont
 
     label_h, gap = 40, 8
@@ -900,6 +901,13 @@ def tile_grid(cells: list[tuple[str, Path]], out: Path, cols: int = 4, cw: int =
     except TypeError:  # older Pillow
         font = ImageFont.load_default()
     for n, (label, path) in enumerate(cells):
+        if path is None or not Path(path).exists():
+            r, c = divmod(n, cols)
+            x, y = gap + c * (cw + gap), gap + r * (ch + label_h + gap)
+            draw.rectangle((x, y, x + cw, y + ch), fill=(236, 237, 240))
+            text = label.split(" with ")[0].split(" and ")[0].capitalize() + " (missing)"
+            draw.text((x + (cw - draw.textlength(text, font=font)) / 2, y + ch + 8), text, fill=(120, 122, 126), font=font)
+            continue
         with Image.open(path) as im:
             im = im.convert("RGB")
             w, h = im.size
@@ -987,6 +995,51 @@ def character_turnaround(db: Session, character: Character, seed: int | None = N
     db.add(a)
     db.flush()
     character.turnaround_asset_id = a.id
+    db.commit()
+    return a.id
+
+
+SHEET_SLOTS = {"turnaround": [v[0] for v in TURN_VIEWS], "expressions": list(EXPRESSIONS)}
+
+
+def put_sheet_picture(db: Session, character: Character, kind: str, slot: str, rel: str) -> int:
+    """Puts your own picture (for example one made in another app) into one box of the front/side/back
+    sheet or the expression sheet. The other boxes keep their pictures; the sheet is laid out again."""
+    if kind not in SHEET_SLOTS:
+        raise UserFacingError("Choose the views sheet or the expressions sheet.")
+    slots = SHEET_SLOTS[kind]
+    match = [s for s in slots if s.lower() == slot.strip().lower()]
+    if not match:
+        raise UserFacingError(f"Unknown box '{slot}'. Choose one of: {', '.join(slots)}.")
+    slot = match[0]
+    master = db.get(Asset, character.master_asset_id) if character.master_asset_id else None
+    if master is None:
+        raise UserFacingError(f"Upload or make {character.name}'s main face picture first.")
+    key = "view" if kind == "turnaround" else "expression"
+    old_id = character.turnaround_asset_id if kind == "turnaround" else character.expressions_asset_id
+    old = db.get(Asset, old_id) if old_id else None
+    by_slot: dict[str, dict] = {}
+    if old and (old.meta or {}).get("from_master") == master.id and (old.meta or {}).get("sheet_v", 1) >= SHEET_VERSION:
+        for m in (old.meta or {}).get("cells", []):
+            if m.get(key) in slots and m.get("path"):
+                by_slot[m[key]] = m
+    by_slot[slot] = {key: slot, "path": rel, "uploaded": True}
+    metas = [by_slot[s] for s in slots if s in by_slot]
+    cells = [(s, storage.abs_path(by_slot[s]["path"]) if s in by_slot else None) for s in slots]
+    out_rel, out = storage.new_path(f"projects/{character.project_id}/characters", ".png")
+    if kind == "turnaround":
+        tile_grid(cells, out, cols=4, cw=384, ch=672)
+    else:
+        tile_grid(cells, out)
+    a = Asset(project_id=character.project_id, kind=kind, path=out_rel,
+              meta={"character_id": character.id, "from_master": master.id, "sheet_v": SHEET_VERSION,
+                    "cells": metas, "backend": "upload", "uploaded": True})
+    db.add(a)
+    db.flush()
+    if kind == "turnaround":
+        character.turnaround_asset_id = a.id
+    else:
+        character.expressions_asset_id = a.id
     db.commit()
     return a.id
 

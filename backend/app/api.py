@@ -15,6 +15,7 @@ from .jobs import cancel_jobs, create_job, run_job
 from .pipeline.looks import LOOKS
 from .models import Asset, Character, Episode, Job, Line, Location, Project, Short, Shot, Speaker
 from .runtime import EDITABLE, SECRET, runtime_value, set_runtime_value
+from .errors import UserFacingError
 from .services import import_pack
 
 router = APIRouter(prefix="/api")
@@ -49,7 +50,7 @@ def health():
 
 
 # Shown on the Settings page, so we can see at a glance that an update really reached the app
-APP_VERSION = "2026-12-17 sheets-fix-2"
+APP_VERSION = "2026-12-18 own-sheet-pictures"
 
 
 @router.get("/system")
@@ -558,6 +559,21 @@ async def upload_master(cid: int, file: UploadFile = File(...), db: Session = De
     db.flush()
     c.master_asset_id, c.approved, c.lora_status = a.id, False, ""  # new face: train again
     db.commit()
+    return ser.character(db, c)
+
+
+@router.post("/characters/{cid}/sheet-picture")
+async def upload_sheet_picture(cid: int, sheet: str, slot: str, file: UploadFile = File(...),
+                               db: Session = Depends(get_db)):
+    """Your own picture for one view (Front, Side, Back, Face) or one expression of this character."""
+    from .pipeline.generate import put_sheet_picture
+
+    c = _get(db, Character, cid)
+    rel = await _save_upload(file, f"projects/{c.project_id}/characters/cells", IMAGE_TYPES)
+    try:
+        put_sheet_picture(db, c, sheet, slot, rel)
+    except UserFacingError as e:
+        raise HTTPException(400, str(e))
     return ser.character(db, c)
 
 
