@@ -197,13 +197,33 @@ _fetch_errors: dict[str, str] = {}
 DISK_MARGIN = 5 * 10**9  # always leave 5 GB free for ComfyUI's outputs and temporary files
 
 
+_used_cache: dict[str, tuple[float, int]] = {}
+
+
+def _volume_free(p: Path) -> int:
+    """Free bytes. A RunPod network volume reports the whole storage cluster (hundreds of TB), not your
+    volume, so there the free space is VOLUME_GB (your volume's size, default 160) minus what /workspace uses."""
+    import time
+
+    usage = shutil.disk_usage(p)
+    if usage.total < 50 * 10**12:  # a normal disk reports its own size
+        return usage.free
+    root = "/workspace" if str(p).startswith("/workspace") else str(p)
+    hit = _used_cache.get(root)
+    if hit is None or time.time() - hit[0] > 300:
+        out = subprocess.run(["du", "-sb", root], capture_output=True, text=True, timeout=600).stdout
+        hit = (time.time(), int(out.split()[0]) if out.strip() else 0)
+        _used_cache[root] = hit
+    return max(0, int(float(os.environ.get("VOLUME_GB", "160")) * 10**9) - hit[1])
+
+
 def disk_free_gb(path: Path = MODELS_DIR) -> float | None:
     try:
         p = path
         while not p.exists() and p != p.parent:
             p = p.parent
-        return round(shutil.disk_usage(p).free / 1e9, 1)
-    except OSError:
+        return round(_volume_free(p) / 1e9, 1)
+    except (OSError, subprocess.SubprocessError, ValueError):
         return None
 
 
@@ -217,7 +237,7 @@ def _download(url: str, dest: Path) -> None:
             r.raise_for_status()
             # Never fill the disk: a full network volume crashes ComfyUI and this server too
             need = int(r.headers.get("Content-Length") or 0) + DISK_MARGIN
-            free = shutil.disk_usage(dest.parent).free
+            free = _volume_free(dest.parent)
             if need > free:
                 raise RuntimeError(
                     f"The pod's disk is too full: {free / 1e9:.0f} GB free, this file needs {need / 1e9:.0f} GB. "

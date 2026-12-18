@@ -83,10 +83,42 @@ MODELS = {
 }
 
 
+def _free_bytes(p: Path) -> int:
+    """A RunPod network volume reports the whole cluster's free space, so there use your volume's size
+    (VOLUME_GB, default 160) minus what /workspace already uses."""
+    import os
+    import shutil
+    import subprocess
+
+    usage = shutil.disk_usage(p)
+    if usage.total < 50 * 10**12 or not str(p).startswith("/workspace"):
+        return usage.free
+    out = subprocess.run(["du", "-sb", "/workspace"], capture_output=True, text=True).stdout
+    used = int(out.split()[0]) if out.strip() else 0
+    return max(0, int(float(os.environ.get("VOLUME_GB", "160")) * 10**9) - used)
+
+
 def download(url: str, dest: Path) -> None:
     tmp = dest.with_suffix(dest.suffix + ".part")
-    with urllib.request.urlopen(url) as r, open(tmp, "wb") as f:
+    import shutil
+
+    with urllib.request.urlopen(url) as r:
         total = int(r.headers.get("Content-Length") or 0)
+        free = _free_bytes(dest.parent)
+        if total and total + 2 * 2**30 > free:  # never fill the disk: that crashes ComfyUI and the voice server
+            print(f"\n  {dest.name}: SKIPPED, not enough room ({free / 2**30:.0f} GB free, needs "
+                  f"{total / 2**30:.0f} GB + 2 GB spare). Make the network volume bigger in RunPod Storage.")
+            return
+        try:
+            _save(r, tmp, dest, total)
+        except BaseException:
+            tmp.unlink(missing_ok=True)  # no half-finished file left behind
+            raise
+    return
+
+
+def _save(r, tmp: Path, dest: Path, total: int) -> None:
+    with open(tmp, "wb") as f:
         done = 0
         while chunk := r.read(8 * 1024 * 1024):
             f.write(chunk)
