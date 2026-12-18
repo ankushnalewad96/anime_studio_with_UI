@@ -139,3 +139,31 @@ def test_portrait_is_not_a_full_body_view(tmp_path, monkeypatch):
     assert "face too big" in generate._framed(quality.Check(), tmp_path / "p.png").problems[0]
     monkeypatch.setattr(quality, "face_boxes", lambda p: [(350, 150, 90, 110)])   # face 8%: whole body
     assert generate._framed(quality.Check(), tmp_path / "p.png").ok
+
+
+def test_klein_pictures_are_asked_for_3d(monkeypatch):
+    from app.pipeline import generate as g
+
+    seen = {}
+
+    class Fake:
+        def upload_image(self, p, mime="image/png"):
+            return "r.png"
+
+        def model_files(self, *a):
+            return []
+
+        def run(self, graph, out, on_tick=None, timeout_s=None):
+            seen["prompt"] = graph["pos"]["inputs"]["text"]
+            import io
+
+            from PIL import Image
+            b = io.BytesIO()
+            Image.new("RGB", (64, 64)).save(b, "PNG")
+            return [("x.png", b.getvalue())]
+
+    monkeypatch.setattr(g, "comfy_client", lambda db, url: Fake())
+    monkeypatch.setattr(g, "runtime_value", lambda db, k: {"gen_backend": "comfyui", "image_model": "klein4b"}.get(k))
+    monkeypatch.setattr(g, "_server", lambda db, kind: "http://x")
+    g.generate_image(None, Project(name="x", look="donghua"), "Yuto smiles, 2D anime drawing", [], "t", 1, "l")
+    assert seen["prompt"].startswith("High-detail 3D CG render") and "2D anime drawing" not in seen["prompt"]

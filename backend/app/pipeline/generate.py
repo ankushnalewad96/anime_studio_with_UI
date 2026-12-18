@@ -325,11 +325,19 @@ def generate_image(db: Session, project: Project, prompt: str, ref_paths: list[P
                                           fast=image_model(db) == "qwen_fast" and not best, upscale_to=up,
                                           negative=negative, loras=loras, angles=use_angles)
     else:
+        # FLUX.2 klein has no "don't" list and drifts to flat 2D anime drawings, so the 3D look is said
+        # first and plainly (the series look is 3D: Chinese 3D donghua, high-detail CG)
+        prompt = f"{KLEIN_3D}. {re.sub(r'(?i)\b2d\b|\banime (?:drawing|illustration|art)\b', '3D', prompt)}"
         graph, out_node = flux2_klein_graph(prompt, names, width, height, s.image_steps, seed,
                                             low_vram=is_low_vram(db), upscale_to=up)
     files = client.run(graph, out_node, on_tick=on_tick, timeout_s=s.picture_timeout_s)
     out.write_bytes(files[0][1])
     return rel
+
+
+KLEIN_3D = ("High-detail 3D CG render in the style of a premium Chinese 3D donghua, realistic 3D lighting, "
+            "materials and soft shadows, volumetric 3D faces with natural skin texture; not a 2D drawing, no "
+            "lineart, no cel shading, no flat colours")
 
 
 def _step(on_tick, text: str) -> None:
